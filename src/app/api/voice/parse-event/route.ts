@@ -81,9 +81,18 @@ export async function POST(req: Request) {
 
   // 3) 脈絡：人物、標籤、過去習慣（伺服器端查，RLS 只會給看得到的資料）
   // 三組查詢同時進行（原本依序等，語音解析前多卡一兩秒）
-  const contactsP = Promise.resolve(
-    supabase.from("contacts").select("id, name, role_label, is_family, is_self, aliases").order("name"),
-  ).then((r) => (r.data ?? []) as ContactRow[]);
+  // 人物走 shared_contacts：家庭老師讀不到家長的人物表（0034），直接查表會拿不到小孩與老師（0034 前退回查表）
+  const contactsP = Promise.resolve(supabase.rpc("shared_contacts", { p_ids: null })).then(
+    async (r) =>
+      (r.error
+        ? ((
+            await supabase
+              .from("contacts")
+              .select("id, name, role_label, is_family, is_self, aliases")
+              .order("name")
+          ).data ?? [])
+        : [...(r.data ?? [])].sort((a, b) => a.name.localeCompare(b.name))) as ContactRow[],
+  );
   const contactByIdP = contactsP.then((cs) => new Map(cs.map((c) => [c.id, c])));
   const [contacts, contactById, tagRes, habits, profile] = await Promise.all([
     contactsP,

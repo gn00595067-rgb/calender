@@ -296,11 +296,14 @@ async function titleWithSubjects(
   subjectIds: string[],
   addSuffix = true,
 ): Promise<string> {
-  const { data } = await supabase
-    .from("contacts")
-    .select("id, name, is_self")
-    .eq("is_family", true);
-  const family = data ?? [];
+  // 家庭老師讀不到家長的人物表（0034 起只有看得到費用的人才讀得到整列），
+  // 直接查表會拿到空名單、名字就加不上去（Phoenix 12/1）。改走 shared_contacts（不含錢的欄位）。
+  const { data: shared, error } = await supabase.rpc("shared_contacts", { p_ids: null });
+  const rows = error
+    ? ((await supabase.from("contacts").select("id, name, is_self, is_family").eq("is_family", true))
+        .data ?? [])
+    : (shared ?? []);
+  const family = rows.filter((c) => c.is_family);
   // 本人（is_self）當主角時不加名字
   const subjectNames = addSuffix
     ? subjectIds
