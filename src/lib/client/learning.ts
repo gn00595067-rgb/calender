@@ -156,8 +156,12 @@ export function useLearningFeed(start: string, end: string) {
             };
             if (ps.length) {
               const mine = ps.filter((p) => p.subject_contact_id === child.id);
-              if (mine.length === 0) continue;
               const shared = ps.filter((p) => !p.subject_contact_id).map((p) => p.content).join("\n\n");
+              // 拆開後沒有這個小孩的段落：仍列出共同內容，不要整堂消失（Phoenix 12/1：11/8 哥哥那邊看不到）
+              if (mine.length === 0) {
+                if (shared) g.entries.push({ ...base, shared: null, content: shared, unsplit: false });
+                continue;
+              }
               g.entries.push({
                 ...base,
                 shared: shared || null,
