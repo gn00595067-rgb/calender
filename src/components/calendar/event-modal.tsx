@@ -48,6 +48,7 @@ import { usePrepaidAccounts } from "@/lib/client/prepaid";
 import { can } from "@/lib/permissions";
 import {
   RECURRENCE_OPTIONS,
+  RECURRENCE_MAX_MONTHS,
   FINANCE_DIRECTIONS,
   WEEKDAY_CHIPS,
   PAYMENT_METHODS,
@@ -267,7 +268,7 @@ export function EventModal({
       endWall: draft?.endWall ?? addMinutesToWall(start, 60),
       isImportant: draft?.isImportant ?? false,
       recurrence: draft?.recurrence ?? "none",
-      recurrenceUntil: draft?.recurrenceUntil ?? plusMonths(start.slice(0, 10), 3),
+      recurrenceUntil: draft?.recurrenceUntil ?? "",
       recurrenceWeekdays: draft?.recurrenceWeekdays?.length
         ? draft.recurrenceWeekdays
         : [wallWeekday(start)],
@@ -333,7 +334,7 @@ export function EventModal({
         isImportant: event.is_important,
         // 單筆行程編輯時也能改成重複（Peggy 回饋：編輯時重複欄位不見了）
         recurrence: "none",
-        recurrenceUntil: plusMonths(utcToTaipeiWall(event.starts_at).slice(0, 10), 3),
+        recurrenceUntil: "",
         recurrenceWeekdays: [wallWeekday(utcToTaipeiWall(event.starts_at))],
         recurrenceDates: [],
         reminderMinutes: event.reminder_minutes ?? null,
@@ -821,7 +822,7 @@ export function EventModal({
               isImportant: v.isImportant,
               recurrence: v.recurrence,
               recurrenceUntil:
-                v.recurrence === "none" || v.recurrence === "dates" ? null : v.recurrenceUntil,
+                v.recurrence === "none" || v.recurrence === "dates" ? null : v.recurrenceUntil || null,
               dates: v.recurrence === "dates" ? v.recurrenceDates : null,
               weekdays:
                 v.recurrence === "weekly" && v.recurrenceWeekdays.length
@@ -1392,8 +1393,18 @@ export function EventModal({
                 )}
                 {recurrence !== "none" && recurrence !== "dates" && (
                   <div className="space-y-2">
-                    <Label htmlFor="ev-until">重複至</Label>
-                    <Input id="ev-until" type="date" {...register("recurrenceUntil")} />
+                    <Label htmlFor="ev-until">結束</Label>
+                    <Controller
+                      control={control}
+                      name="recurrenceUntil"
+                      render={({ field }) => (
+                        <RecurrenceUntilField
+                          startDate={startWall.slice(0, 10)}
+                          value={field.value}
+                          onChange={field.onChange}
+                        />
+                      )}
+                    />
                   </div>
                 )}
                 {recurrence === "weekly" && (
@@ -2347,6 +2358,59 @@ function RecurrenceDatesField({
       <p className="text-xs text-muted-foreground">
         共 {extra.length + 1} 天、每天同一時間；之後可在任一筆選「此筆與之後全部」一起改或刪。
       </p>
+    </div>
+  );
+}
+
+/**
+ * 重複的結束：預設「不結束」（像 Google 日曆，不必選日期），要指定才選「結束於」再挑日期。
+ * 行程是一筆一筆實際建好的，不結束＝先排 RECURRENCE_MAX_MONTHS 個月（Elsa 12/1）。
+ */
+function RecurrenceUntilField({
+  startDate,
+  value,
+  onChange,
+}: {
+  startDate: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const [picked, setMode] = useState<"never" | "date">(value ? "date" : "never");
+  // 表單重新帶入（語音草稿等）有日期時，一律顯示日期
+  const mode = value ? "date" : picked;
+  const lastDate = plusMonths(startDate, RECURRENCE_MAX_MONTHS);
+  return (
+    <div className="space-y-2">
+      <Select
+        value={mode}
+        onValueChange={(m) => {
+          const next = m as "never" | "date";
+          setMode(next);
+          onChange(next === "never" ? "" : value || plusMonths(startDate, 3));
+        }}
+      >
+        <SelectTrigger id="ev-until" className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="never">不結束</SelectItem>
+          <SelectItem value="date">結束於…（自訂日期）</SelectItem>
+        </SelectContent>
+      </Select>
+      {mode === "date" ? (
+        <Input
+          type="date"
+          aria-label="重複到哪天"
+          min={startDate}
+          max={lastDate}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          先排到 {lastDate.replaceAll("-", "/")}，之後可在任一筆用「延長重複」再加。
+        </p>
+      )}
     </div>
   );
 }

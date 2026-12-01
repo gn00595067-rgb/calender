@@ -240,5 +240,8 @@ export const CATEGORY_GROUPS: { value: string; label: string }[] = [
   { value: "common", label: "通用" },
 ];
 
-/** 重複行程展開上限：至結束日或 6 個月，取較早 */
-export const RECURRENCE_MAX_MONTHS = 6;
+/**
+ * 重複行程展開上限：至結束日或 12 個月，取較早。
+ * 「不結束」也是先排到這裡（每一筆都是實際的行程列），之後用「延長重複」再加。
+ */
+export const RECURRENCE_MAX_MONTHS = 12;

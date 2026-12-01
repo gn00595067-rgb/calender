@@ -4,7 +4,7 @@ import { RECURRENCE_MAX_MONTHS } from "@/lib/constants";
 export type RecurrenceKind = "none" | "daily" | "weekly" | "biweekly" | "monthly" | "dates";
 
 /**
- * 產生重複日期（台北曆日字串），上限至 recurrenceUntil 或起始日 +6 個月。
+ * 產生重複日期（台北曆日字串），上限至 recurrenceUntil 或起始日 +RECURRENCE_MAX_MONTHS 個月。
  * 伺服器建立行程與前端衝突檢查共用，確保兩邊算出的日期一致。
  */
 export function generateDates(
