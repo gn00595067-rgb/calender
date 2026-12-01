@@ -1,6 +1,12 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/types/database";
+import {
+  HOME_COOKIE,
+  HOME_COOKIE_MAX_AGE,
+  readHomeCookie,
+  resolveHomePath,
+} from "@/lib/home-path";
 
 /**
  * 不需登入即可存取的公開路徑前綴。
@@ -44,10 +50,12 @@ export async function updateSession(request: NextRequest) {
     },
   );
 
-  // 重要：createServerClient 與 getUser 之間不要插入其他邏輯，以免 session 隨機登出。
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // 重要：createServerClient 與 getClaims 之間不要插入其他邏輯，以免 session 隨機登出。
+  // getClaims 在本機用公鑰驗 JWT（專案是 ES256），不必每個請求都問一次登入伺服器；
+  // 過期時一樣會刷新 session。頁面內要完整使用者資料的地方仍用 getUser。
+  const { data: claimsData } = await supabase.auth.getClaims();
+  const userId = claimsData?.claims?.sub ?? null;
+  const user = userId ? { id: userId } : null;
 
   const pathname = request.nextUrl.pathname;
   const isPublic = PUBLIC_PATHS.some((p) => pathname.startsWith(p));
@@ -64,6 +72,28 @@ export async function updateSession(request: NextRequest) {
     url.pathname = "/";
     url.search = "";
     return NextResponse.redirect(url);
+  }
+
+  // 打開 App（/）：直接轉到這個人的首頁，不必再進根頁面查一次。
+  // 首頁記在 cookie；第一次（或換帳號）才查資料庫。
+  if (user && pathname === "/") {
+    const remembered = readHomeCookie(request.cookies.get(HOME_COOKIE)?.value, user.id);
+    const home = remembered ?? (await resolveHomePath(supabase, user.id));
+    const url = request.nextUrl.clone();
+    url.pathname = home;
+    const res = NextResponse.redirect(url);
+    // 帶上剛刷新的 session cookie
+    supabaseResponse.cookies.getAll().forEach((c) => res.cookies.set(c));
+    if (!remembered) {
+      res.cookies.set(HOME_COOKIE, `${user.id}|${home}`, {
+        maxAge: HOME_COOKIE_MAX_AGE,
+        path: "/",
+        sameSite: "lax",
+        httpOnly: true,
+        secure: request.nextUrl.protocol === "https:",
+      });
+    }
+    return res;
   }
 
   return supabaseResponse;

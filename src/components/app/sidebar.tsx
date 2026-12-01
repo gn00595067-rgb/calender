@@ -59,6 +59,8 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
         <Link
           key={item.href}
           href={item.href}
+          // 頁面都是即時資料、預載拿不到內容，只會在開頁時同時打十幾支查詢跟行程搶資料庫
+          prefetch={false}
           onClick={onNavigate}
           className={cn(
             "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors touch:py-2.5",

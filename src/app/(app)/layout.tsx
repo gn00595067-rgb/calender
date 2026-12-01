@@ -28,18 +28,22 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
 
   if (!user) redirect("/login");
 
-  // 初始化與老師身分檢查互不相依，同時查（伺服器與資料庫每來回一次都要時間）
-  const [, { data: teacherLinks }, { data: driverLinks }] = await Promise.all([
+  // 全部互不相依，一輪同時查完（伺服器與資料庫每多來回一輪，開頁就多等一次）
+  const [
+    ,
+    { data: teacherLinks },
+    { data: driverLinks },
+    firstCalendars,
+    profileRes,
+    { count: freebusyIn },
+    { count: freebusyOut },
+    { data: staffLinks },
+  ] = await Promise.all([
     ensureBootstrap(user),
     // 老師帳號（人物管理建立的）只用來寫回饋：一律進老師頁（0021 未套用時查詢失敗，照常進行事曆）
     supabase.rpc("my_teacher_links"),
     // 司機帳號：一律進司機頁（0028 未套用時查詢失敗，照常進行事曆）
     supabase.rpc("my_driver_links"),
-  ]);
-  if (teacherLinks && teacherLinks.length > 0) redirect("/teach");
-  if (driverLinks && driverLinks.length > 0) redirect("/drive");
-
-  const [calendars, profileRes, { count: freebusyIn }, { count: freebusyOut }, { data: staffLinks }] = await Promise.all([
     getAccessibleCalendars(user.id),
     supabase.from("profiles").select("display_name").eq("id", user.id).single(),
     // 只看空檔（0030）：別人分享給我的 → 幫排行程；我分享出去的 → 待審核
@@ -56,6 +60,11 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     // 員工帳號（0031 前查詢失敗 → 不是）
     supabase.rpc("my_staff_links"),
   ]);
+  if (teacherLinks && teacherLinks.length > 0) redirect("/teach");
+  if (driverLinks && driverLinks.length > 0) redirect("/drive");
+  // 第一次登入：預設行事曆、受邀分享是同一輪才建好的，查到 0 個就等建完再查一次
+  const calendars =
+    firstCalendars.length > 0 ? firstCalendars : await getAccessibleCalendars(user.id);
 
   const me = {
     id: user.id,
