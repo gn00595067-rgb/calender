@@ -183,6 +183,28 @@ export async function POST(req: Request) {
     );
   }
 
+  // 5) 問空檔：回星期、時段、日期範圍，前端帶到「逐週查空檔」
+  if (result.intent === "free" && !parsed.followUp) {
+    const ymd = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+    const hm = (v: string | null | undefined) => (v && /^\d{2}:\d{2}$/.test(v) ? v : null);
+    const from = ymd(result.rangeStart);
+    // 沒講星期：用起始日的星期（「12/6 起哪天有空」）
+    const weekday =
+      result.freeWeekday >= 0 && result.freeWeekday <= 6
+        ? result.freeWeekday
+        : from
+          ? new Date(`${from}T12:00:00Z`).getUTCDay()
+          : null;
+    return NextResponse.json({
+      intent: "free",
+      weekday,
+      start: hm(result.targetTime),
+      end: hm(result.freeEndTime),
+      from,
+      to: ymd(result.rangeEnd),
+    });
+  }
+
   // 5a) 找既有行程（搜尋／刪除／修改；追問一律視為新增）：回關鍵字＋日期範圍，由前端查出候選讓使用者選
   if (result.intent !== "create" && !parsed.followUp) {
     const ymd = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);

@@ -76,7 +76,7 @@ export type ChangesOutput = z.infer<typeof changesSchema>;
  * search／modify／delete 時 events 為空，改用 query＋日期範圍找既有行程。
  */
 export const outputSchema = z.object({
-  intent: z.enum(["create", "search", "modify", "delete"]),
+  intent: z.enum(["create", "search", "modify", "delete", "free"]),
   /** 找既有行程的關鍵字（不含日期、星期、時間等字眼） */
   query: z.string().nullable(),
   /** 找既有行程的日期範圍 YYYY-MM-DD（沒講給 null） */
@@ -87,6 +87,10 @@ export const outputSchema = z.object({
    * 刻意不用 nullable：結構化輸出限制最多 16 個可為 null／聯集的欄位，超過整個請求會被拒（11/12 語音全壞）
    */
   targetTime: z.string(),
+  /** 問空檔（free）：星期幾 0＝日…6＝六，沒講給 -1（同樣不用 nullable，理由見 targetTime） */
+  freeWeekday: z.number().int(),
+  /** 問空檔（free）：時段結束 HH:mm，沒講給空字串；開始放 targetTime */
+  freeEndTime: z.string(),
   /** 修改／刪除重複行程：one＝只這一次；series＝這次與之後全部 */
   scope: z.enum(["one", "series"]),
   changes: changesSchema.nullable(),
@@ -255,7 +259,12 @@ export function buildSystemPrompt(args: {
 - "search"：想找已存在的行程（幫我搜尋…、找一下…、查…、有沒有…、上次那個…）。
 - "delete"：想刪除／取消既有行程（刪掉…、取消…、不用去了、那個會議不開了）。
 - "modify"：想修改既有行程（改到…、延後…、提早…、換地點…、改成…）。
-判斷原則：只有明確出現搜尋、刪除／取消、修改／改到 等動詞才判成 search／delete／modify，否則 create。
+- "free"：問什麼時候有空（哪天有空、有沒有空檔、空不空、可不可以排）。例：「12月6號到1月17號每個星期天下午三點哪天有空」。
+判斷原則：只有明確出現搜尋、刪除／取消、修改／改到、有空／空檔 等字眼才判成 search／delete／modify／free，否則 create。
+「哪天有安排滑雪」「什麼時候有數學課」這種問某件事排在哪天的，是 search（query＝滑雪），不是 free。
+
+free 時：freeWeekday＝星期幾（0＝日、1＝一…6＝六；沒講給 -1）；targetTime＝時段開始（HH:mm），freeEndTime＝時段結束（沒講給 ""）；rangeStart／rangeEnd＝從哪天查到哪天（沒講給 null）；query、changes 給 null，events 給空陣列。
+不是 free 時：freeWeekday 給 -1，freeEndTime 給 ""。
 
 search／delete／modify 共用的欄位（events 給空陣列）：
 - query：找行程的關鍵字，只留「事情」與「人名」（如「線上會議」「總經理」「數學」），**去掉**日期、月份、星期、時間、「每週」「行程」「幫我」等字眼；多個關鍵字用空白分開。
@@ -264,7 +273,7 @@ search／delete／modify 共用的欄位（events 給空陣列）：
 - query 寧可少不要多：只放使用者講的事情詞，**不要**自己從過去習慣猜人名或老師名加進去（標題常是簡稱，多一個詞就對不到）。
 - scope：說「全部、每週的、以後都、整個、之後都」→ "series"；否則（只講某一天、這次）→ "one"。search 時給 "one"。
 - changes：只有 modify 要填，沒講要改的欄位給 null；date＝改到哪一天、startTime／endTime＝新的時刻（HH:mm）；只說「延後一小時」「提早半小時」這類相對調整 → shiftMinutes（60、-30），startTime 給 null。其他意圖給 null。
-create 時：query、rangeStart、rangeEnd、changes 給 null，targetTime 給 ""，scope 給 "one"。
+create 時：query、rangeStart、rangeEnd、changes 給 null，targetTime 給 ""，scope 給 "one"，freeWeekday 給 -1，freeEndTime 給 ""。
 
 ## 一句話多個行程
 一句話可能講了好幾件事（例：「明天早上10點開會，下午3點去美甲」）。每一件各輸出一筆到 events，依時間先後排序，最多 5 筆。

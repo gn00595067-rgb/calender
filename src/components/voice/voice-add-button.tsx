@@ -270,6 +270,20 @@ export function VoiceAddButton({
         return;
       }
 
+      // 問空檔：帶到「逐週查空檔」，星期、時段、日期範圍照講的填好
+      if (data.intent === "free") {
+        setOpen(false);
+        setText("");
+        const p = new URLSearchParams();
+        if (data.weekday != null) p.set("wd", String(data.weekday));
+        if (data.start) p.set("start", data.start);
+        if (data.end) p.set("end", data.end);
+        if (data.from) p.set("from", data.from);
+        if (data.to) p.set("to", data.to);
+        router.push(`/weekly-free?${p.toString()}`);
+        return;
+      }
+
       // 改／刪既有行程：先找出候選讓使用者點選確認
       if (data.intent === "modify" || data.intent === "delete") {
         setOpen(false);

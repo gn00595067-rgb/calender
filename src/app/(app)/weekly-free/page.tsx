@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarSearch } from "lucide-react";
 import { PageHeader } from "@/components/app/page-header";
@@ -52,19 +53,50 @@ function useBusyRange(fromDate: string, toDate: string, enabled: boolean) {
   });
 }
 
+const HM = /^\d{2}:\d{2}$/;
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+/** 只講開始時間：先查一小時 */
+const plusHour = (hm: string) => minToHHMM(Math.min(hmToMin(hm) + 60, 23 * 60 + 45));
+
 export default function WeeklyFreePage() {
+  // 讀網址 ?wd=&start=&end=&from=&to=（語音問空檔帶過來），需包 Suspense
+  return (
+    <Suspense>
+      <WeeklyFree />
+    </Suspense>
+  );
+}
+
+function WeeklyFree() {
   const { calendars, me } = useAppData();
   const freebusyOnly = calendars.length === 0 && !!me.canPropose;
   const today = taipeiTodayStr();
-  const [weekday, setWeekday] = useState(0);
-  const [start, setStart] = useState("14:00");
-  const [end, setEnd] = useState("16:00");
-  const [weeks, setWeeks] = useState(12);
+  const sp = useSearchParams();
+  const qWd = Number(sp.get("wd"));
+  const qStart = sp.get("start") ?? "";
+  const qEnd = sp.get("end") ?? "";
+  const qFrom = sp.get("from") ?? "";
+  const qTo = sp.get("to") ?? "";
+  const [weekday, setWeekday] = useState(
+    sp.get("wd") !== null && qWd >= 0 && qWd <= 6 ? qWd : 0,
+  );
+  const [start, setStart] = useState(HM.test(qStart) ? qStart : "14:00");
+  const [end, setEnd] = useState(
+    HM.test(qEnd) ? qEnd : HM.test(qStart) ? plusHour(qStart) : "16:00",
+  );
+  const [fromDate, setFromDate] = useState(YMD.test(qFrom) && qFrom > today ? qFrom : today);
+  // 有講到哪天：算出要查幾週（含頭尾）
+  const [weeks, setWeeks] = useState(() => {
+    const base = YMD.test(qFrom) && qFrom > today ? qFrom : today;
+    if (!YMD.test(qTo) || qTo < base) return 12;
+    const days = (Date.parse(`${qTo}T12:00:00Z`) - Date.parse(`${base}T12:00:00Z`)) / 864e5;
+    return Math.min(52, Math.floor(days / 7) + 1);
+  });
   const [who, setWho] = useState<"all" | "self">("all");
   const [detail, setDetail] = useState<CalEvent | null>(null);
 
-  // 第一個符合星期的日子（今天起）
-  const first = addDays(today, (weekday - weekdayOf(today) + 7) % 7);
+  // 第一個符合星期的日子（起始日起）
+  const first = addDays(fromDate, (weekday - weekdayOf(fromDate) + 7) % 7);
   const dates = Array.from({ length: weeks }, (_, i) => addDays(first, i * 7));
   const last = dates[dates.length - 1];
 
@@ -155,9 +187,18 @@ export default function WeeklyFreePage() {
             <Input type="time" step={900} value={end} onChange={(e) => setEnd(e.target.value)} />
           </div>
           <div className="col-span-2 space-y-1">
+            <Label className="text-xs">從哪天起</Label>
+            <Input
+              type="date"
+              min={today}
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value || today)}
+            />
+          </div>
+          <div className="col-span-2 space-y-1 sm:col-span-4">
             <Label className="text-xs">查幾週</Label>
-            <div className="flex gap-1.5">
-              {[4, 8, 12, 26].map((n) => (
+            <div className="flex flex-wrap gap-1.5">
+              {[...new Set([4, 8, 12, 26, weeks])].sort((a, b) => a - b).map((n) => (
                 <Button key={n} size="sm" variant={weeks === n ? "default" : "outline"} onClick={() => setWeeks(n)}>
                   {n} 週
                 </Button>
