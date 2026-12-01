@@ -23,7 +23,8 @@ begin
   elsif head = 'c' then
     return exists (
       select 1 from public.classrooms k
-      where k.id = id::uuid and public.can_edit_classrooms(k.owner_id)
+      -- 不能寫 k.id = id：變數 id 跟欄位 id 同名，執行時會報「id is ambiguous」
+      where k.id = split_part(p_name, '/', 2)::uuid and public.can_edit_classrooms(k.owner_id)
     );
   end if;
   return false;
