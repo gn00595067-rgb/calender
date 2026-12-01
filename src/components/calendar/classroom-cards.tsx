@@ -6,6 +6,7 @@ import { School } from "lucide-react";
 import { useAppData } from "@/components/app/app-data";
 import { matchClassroom, useClassrooms } from "@/lib/client/classrooms";
 import type { CalEvent } from "@/lib/client/events";
+import { ClassroomPhotos } from "@/components/classrooms/classroom-photos";
 
 /** 行程標題或地點對到教室資料（0033）→ 顯示教室名，點開看補課規則等 */
 export function ClassroomCards({ event }: { event: CalEvent }) {
@@ -47,6 +48,7 @@ export function ClassroomCards({ event }: { event: CalEvent }) {
                     <span className="whitespace-pre-wrap">{v}</span>
                   </div>
                 ))}
+              <ClassroomPhotos classroomId={c.id} editable={false} />
               <Link href="/classrooms" className="text-xs text-primary underline">
                 到教室資料修改 →
               </Link>

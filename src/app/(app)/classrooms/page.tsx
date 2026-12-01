@@ -22,6 +22,8 @@ import { useAppData } from "@/components/app/app-data";
 import { useMyStaffLinks } from "@/lib/client/staff";
 import { useClassrooms, type Classroom } from "@/lib/client/classrooms";
 import { createClient } from "@/lib/supabase/client";
+import { removeFiles } from "@/lib/client/tutor";
+import { ClassroomPhotos } from "@/components/classrooms/classroom-photos";
 
 /**
  * 教室資料庫（Elsa 11/19 需求 5）：小孩在外面上的課每間一張卡，把散在各處的規則集中。
@@ -75,7 +77,11 @@ export default function ClassroomsPage() {
 
   function remove(c: Classroom) {
     startTransition(async () => {
-      const { error } = await createClient().from("classrooms").delete().eq("id", c.id);
+      const sb = createClient();
+      // 照片一起刪（0040 前沒有照片，list 失敗就略過）
+      const { data: files } = await sb.storage.from("tutor-files").list(`c/${c.id}`, { limit: 100 });
+      await removeFiles((files ?? []).map((f) => `c/${c.id}/${f.name}`));
+      const { error } = await sb.from("classrooms").delete().eq("id", c.id);
       if (error) return void toast.error(error.message);
       toast.success(`已刪除「${c.name}」`);
       setDraft(null);
@@ -127,6 +133,10 @@ export default function ClassroomsPage() {
                 </div>
               ))}
               {FIELDS.every((f) => !c[f.key]?.trim()) && <p className="text-muted-foreground">還沒填內容</p>}
+              <div>
+                <div className="mb-1 text-xs text-muted-foreground">照片（簡章、規則截圖等）</div>
+                <ClassroomPhotos classroomId={c.id} editable />
+              </div>
             </section>
           ))}
         </div>

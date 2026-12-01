@@ -32,3 +32,23 @@ export function matchClassroom(list: Classroom[] | null | undefined, title: stri
   const hay = `${title} ${location ?? ""}`;
   return (list ?? []).filter((c) => c.name.trim().length >= 2 && hay.includes(c.name.trim()));
 }
+
+/** 教室照片（0040）：tutor-files 的 c/<教室 id>/，權限同教室資料 */
+export function classroomPhotoFolder(classroomId: string) {
+  return `c/${classroomId}`;
+}
+
+export function useClassroomPhotos(classroomId: string | null) {
+  return useQuery({
+    queryKey: ["classroom-photos", classroomId],
+    enabled: !!classroomId,
+    queryFn: async (): Promise<string[]> => {
+      const folder = classroomPhotoFolder(classroomId!);
+      const { data, error } = await createClient()
+        .storage.from("tutor-files")
+        .list(folder, { limit: 100, sortBy: { column: "created_at", order: "asc" } });
+      if (error) return [];
+      return (data ?? []).filter((f) => f.name && !f.name.startsWith(".")).map((f) => `${folder}/${f.name}`);
+    },
+  });
+}
