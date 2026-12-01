@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Loader2, Mic, Search } from "lucide-react";
+import { ArrowRight, Loader2, Mic, Search, TriangleAlert } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -17,11 +17,15 @@ import { Button } from "@/components/ui/button";
 import { useAppData } from "@/components/app/app-data";
 import { useContacts } from "@/lib/client/lookups";
 import { searchEvents } from "@/lib/client/search";
-import type { CalEvent } from "@/lib/client/events";
-import { deleteEventAction } from "@/lib/actions/events";
+import { fetchEventsInRange, type CalEvent } from "@/lib/client/events";
+import {
+  deleteEventAction,
+  quickUpdateEventAction,
+  restoreQuickUpdateAction,
+} from "@/lib/actions/events";
 import { eventSentence, summaryFromEvents } from "@/lib/event-summary";
 import { addMinutesToWall } from "@/lib/wall-time";
-import { taipeiTodayStr, utcToTaipeiWall } from "@/lib/date";
+import { D, taipeiTodayStr, taipeiWallToUtcISO, utcToTaipeiWall } from "@/lib/date";
 import { calendarDayHref } from "@/lib/calendar-utils";
 import { can } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
@@ -57,8 +61,8 @@ interface Candidate {
 
 /**
  * 語音改／刪行程：依關鍵字＋日期範圍找出候選，使用者點選要哪一筆（重複行程可選只這次或之後全部），
- * 刪除在這裡直接確認；修改則帶入新時間／地點後開「編輯行程」讓使用者按儲存。
- * 不會在沒確認的情況下改動資料。spec：docs/specs/語音-修改與刪除行程.md
+ * 刪除在這裡直接確認；修改列出「原本 → 改成」按確定就存（只改時間、日期、地點、標題），
+ * 要改其他欄位可「開表單細改」。不會在沒確認的情況下改動資料。spec：docs/specs/語音-修改與刪除行程.md
  */
 export function VoiceTargetDialog({
   request,
@@ -141,33 +145,99 @@ export function VoiceTargetDialog({
     });
   }
 
+  const plan = picked && request && !isDelete ? planChange(picked.anchor, request.changes) : null;
+  const editScope = isSeries && scope === "series" ? "following" : "this";
+  // 改到的時段跟其他行程重疊（之後全部：每一筆都檢查）
+  const movedSlots =
+    plan && plan.timeChanged && picked && !picked.anchor.all_day
+      ? (editScope === "following" ? picked.inRange : [picked.anchor]).map((e) => {
+          const startWall =
+            e.id === picked.anchor.id
+              ? plan.startWall
+              : `${utcToTaipeiWall(e.starts_at).slice(0, 10)}T${plan.startWall.slice(11)}`;
+          const st = +new Date(taipeiWallToUtcISO(startWall));
+          return { id: e.id, s: st, e: st + plan.durationMs };
+        })
+      : [];
+  const { data: overlaps = [] } = useQuery({
+    queryKey: ["voice-overlap", movedSlots.map((m) => `${m.id}@${m.s}-${m.e}`).join(",")],
+    enabled: movedSlots.length > 0,
+    queryFn: async () => {
+      const lo = Math.min(...movedSlots.map((m) => m.s));
+      const hi = Math.max(...movedSlots.map((m) => m.e));
+      const found = await fetchEventsInRange(
+        new Date(lo).toISOString(),
+        new Date(hi).toISOString(),
+        calendars.map((c) => c.id),
+      );
+      const mine = new Set(movedSlots.map((m) => m.id));
+      return found.filter(
+        (e) =>
+          !e.all_day &&
+          !mine.has(e.id) &&
+          movedSlots.some((m) => +new Date(e.starts_at) < m.e && +new Date(e.ends_at) > m.s),
+      );
+    },
+  });
+
+  /** 舊流程：帶入編輯表單，自己改其他欄位再存 */
   function doEdit() {
     if (!picked || !request) return;
-    const ev = picked.anchor;
-    const c = request.changes;
-    const oldStart = utcToTaipeiWall(ev.starts_at);
-    const oldEnd = utcToTaipeiWall(ev.ends_at);
-    const durMin = Math.round((+new Date(ev.ends_at) - +new Date(ev.starts_at)) / 60000);
-    let startWall = oldStart;
-    let endWall = oldEnd;
-    if (c?.date || c?.startTime || c?.endTime || c?.shiftMinutes) {
-      const date = c.date ?? oldStart.slice(0, 10);
-      if (c.startTime) startWall = `${date}T${c.startTime}`;
-      else if (c.shiftMinutes) startWall = addMinutesToWall(`${date}T${oldStart.slice(11)}`, c.shiftMinutes);
-      else startWall = `${date}T${oldStart.slice(11)}`;
-      endWall = c.endTime
-        ? `${startWall.slice(0, 10)}T${c.endTime}`
-        : addMinutesToWall(startWall, durMin);
-    }
-    onEdit(ev, {
-      title: c?.title ?? undefined,
-      location: c?.location ?? undefined,
-      startWall,
-      endWall,
-      scope: isSeries && scope === "series" ? "following" : "this",
+    const p = planChange(picked.anchor, request.changes);
+    onEdit(picked.anchor, {
+      title: request.changes?.title ?? undefined,
+      location: request.changes?.location ?? undefined,
+      startWall: p.startWall,
+      endWall: p.endWall,
+      scope: editScope,
       voice: { transcript: request.transcript, warnings: [], fromHabit: [], assumptions: [] },
     });
     close();
+  }
+
+  /** 直接改好：只動時間、日期、地點、標題；提示附「復原」 */
+  function doQuick() {
+    if (!picked || !request || !plan) return;
+    const anchor = picked.anchor;
+    startTransition(async () => {
+      const res = await quickUpdateEventAction({
+        id: anchor.id,
+        scope: editScope,
+        startWall: plan.startWall,
+        endWall: plan.endWall,
+        title: request.changes?.title?.trim() || null,
+        location: request.changes?.location?.trim() || null,
+      });
+      if (!res.ok) {
+        toast.error(res.error);
+        return;
+      }
+      if (res.data.warning) toast.warning(res.data.warning, { duration: 10000 });
+      const before = res.data.before;
+      toast.success(
+        editScope === "following" ? `已修改這次與之後全部（${before.length} 筆）` : "已修改行程",
+        {
+          description: plan.lines.map((l) => `${l.label}：${l.to}`).join("　"),
+          duration: 12000,
+          closeButton: true,
+          action: {
+            label: "復原",
+            onClick: async () => {
+              const r = await restoreQuickUpdateAction(before);
+              if (!r.ok) return void toast.error(`復原失敗：${r.error}`);
+              toast.success("已復原");
+              await qc.invalidateQueries({ queryKey: ["events"] });
+              router.refresh();
+            },
+          },
+        },
+      );
+      await qc.invalidateQueries({ queryKey: ["events"] });
+      // 跳到改好的那天，馬上核對
+      router.push(calendarDayHref(plan.startWall.slice(0, 10)));
+      onDone?.();
+      close();
+    });
   }
 
   const searchHref = `/search?q=${encodeURIComponent(request?.query ?? "")}${
@@ -262,6 +332,41 @@ export function VoiceTargetDialog({
                 </div>
               </div>
             )}
+
+            {plan && (
+              <div className="rounded-lg border p-3 text-sm">
+                {plan.lines.length === 0 ? (
+                  <p className="text-muted-foreground">沒聽出要改什麼，請按「開表單細改」。</p>
+                ) : (
+                  <>
+                    <div className="mb-1.5 text-xs text-muted-foreground">
+                      要改成{editScope === "following" ? "（之後每一筆都套用同樣的時間）" : ""}：
+                    </div>
+                    <ul className="space-y-1">
+                      {plan.lines.map((l) => (
+                        <li key={l.label} className="flex flex-wrap items-center gap-x-1.5">
+                          <span className="text-xs text-muted-foreground">{l.label}</span>
+                          <span className="text-muted-foreground line-through">{l.from || "（無）"}</span>
+                          <ArrowRight className="size-3.5 text-muted-foreground" />
+                          <span className="font-semibold">{l.to}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    {overlaps.length > 0 && (
+                      <p className="mt-2 flex items-start gap-1.5 text-xs text-amber-700">
+                        <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+                        跟{" "}
+                        {overlaps
+                          .slice(0, 3)
+                          .map((e) => `${D.dateShort(e.starts_at)} ${D.time(e.starts_at)} ${e.title}`)
+                          .join("、")}
+                        {overlaps.length > 3 ? ` 等 ${overlaps.length} 筆` : ""} 時間重疊，確定還是可以改。
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -269,14 +374,20 @@ export function VoiceTargetDialog({
           <Button variant="outline" onClick={close} disabled={pending}>
             取消
           </Button>
-          {shown.length > 0 && (
-            <Button
-              variant={isDelete ? "destructive" : "default"}
-              disabled={!picked || pending}
-              onClick={isDelete ? doDelete : doEdit}
-            >
-              {pending ? "處理中…" : isDelete ? "確認刪除" : "帶入修改"}
+          {shown.length > 0 && isDelete && (
+            <Button variant="destructive" disabled={!picked || pending} onClick={doDelete}>
+              {pending ? "處理中…" : "確認刪除"}
             </Button>
+          )}
+          {shown.length > 0 && !isDelete && (
+            <>
+              <Button variant="outline" disabled={!picked || pending} onClick={doEdit}>
+                開表單細改
+              </Button>
+              <Button disabled={!plan || plan.lines.length === 0 || pending} onClick={doQuick}>
+                {pending ? "處理中…" : "確定修改"}
+              </Button>
+            </>
           )}
         </DialogFooter>
       </DialogContent>
@@ -315,4 +426,35 @@ async function findTargets(
   const same = atTime(inRange);
   if (req.targetTime && same.length) return { events: same, loose: "time" };
   return { events: inRange, loose: inRange.length ? "range" : "none" };
+}
+
+/** 語音講的修改 → 新的開始／結束，與畫面上「原本 → 改成」各行 */
+function planChange(ev: CalEvent, c: VoiceTargetRequest["changes"]) {
+  const oldStart = utcToTaipeiWall(ev.starts_at);
+  const oldEnd = utcToTaipeiWall(ev.ends_at);
+  const durMin = Math.round((+new Date(ev.ends_at) - +new Date(ev.starts_at)) / 60000);
+  let startWall = oldStart;
+  let endWall = oldEnd;
+  const timeChanged = !!(c?.date || c?.startTime || c?.endTime || c?.shiftMinutes);
+  if (c && timeChanged) {
+    const date = c.date ?? oldStart.slice(0, 10);
+    if (c.startTime) startWall = `${date}T${c.startTime}`;
+    else if (c.shiftMinutes) startWall = addMinutesToWall(`${date}T${oldStart.slice(11)}`, c.shiftMinutes);
+    else startWall = `${date}T${oldStart.slice(11)}`;
+    endWall = c.endTime ? `${startWall.slice(0, 10)}T${c.endTime}` : addMinutesToWall(startWall, durMin);
+  }
+  const dayLabel = (w: string) =>
+    `${Number(w.slice(5, 7))}/${Number(w.slice(8, 10))}（${"日一二三四五六"[new Date(`${w.slice(0, 10)}T12:00:00Z`).getUTCDay()]}）`;
+  const span = (st: string, en: string) => `${st.slice(11)}–${en.slice(11)}`;
+  const lines: { label: string; from: string; to: string }[] = [];
+  if (startWall.slice(0, 10) !== oldStart.slice(0, 10))
+    lines.push({ label: "日期", from: dayLabel(oldStart), to: dayLabel(startWall) });
+  if (span(startWall, endWall) !== span(oldStart, oldEnd))
+    lines.push({ label: "時間", from: span(oldStart, oldEnd), to: span(startWall, endWall) });
+  const title = c?.title?.trim();
+  if (title && title !== ev.title) lines.push({ label: "標題", from: ev.title, to: title });
+  const loc = c?.location?.trim();
+  if (loc && loc !== (ev.location ?? "")) lines.push({ label: "地點", from: ev.location ?? "", to: loc });
+  const durationMs = +new Date(taipeiWallToUtcISO(endWall)) - +new Date(taipeiWallToUtcISO(startWall));
+  return { startWall, endWall, timeChanged, durationMs, lines };
 }

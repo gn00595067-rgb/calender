@@ -768,3 +768,176 @@ export async function schedulerContactsAction(): Promise<
     return fail(e instanceof Error ? e.message : "操作失敗");
   }
 }
+
+// ---------------- 語音修改：直接確定 ----------------
+
+const quickUpdateSchema = z.object({
+  id: z.uuid(),
+  scope: z.enum(["this", "following"]),
+  startWall: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),
+  endWall: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),
+  title: z.string().trim().min(1).max(120).nullable(),
+  location: z.string().trim().max(200).nullable(),
+});
+
+/** 改之前的樣子（復原用） */
+export type QuickSnapshot = {
+  id: string;
+  starts_at: string;
+  ends_at: string;
+  title: string;
+  location: string | null;
+}[];
+
+/** 改了時間的行程：提醒、該出門了重新評估（旗標欄位在 0016／0022／0027，未套用時失敗不影響） */
+async function resetTimeFlags(supabase: Supa, ids: string[]) {
+  await supabase.from("events").update({ reminder_email_sent_at: null }).in("id", ids);
+  await supabase.from("events").update({ reminder2_email_sent_at: null }).in("id", ids);
+  await supabase.from("events").update({ reminder_push_sent_at: null }).in("id", ids);
+  await supabase.from("events").update({ reminder2_push_sent_at: null }).in("id", ids);
+  await supabase.from("events").update({ leave_push_sent_at: null }).in("id", ids);
+}
+
+/** 費用的發生日跟著行程日期；家庭老師代記的費用依新時長重算 */
+async function syncFinanceAfterMove(
+  supabase: Supa,
+  userId: string,
+  calendarId: string,
+  rows: { id: string; starts_at: string }[],
+): Promise<string | undefined> {
+  for (const r of rows) {
+    // 看不到財務的人（家庭老師）這裡改不到，由 syncSchedulerFinance 處理
+    await supabase
+      .from("finance_records")
+      .update({ occurred_on: taipeiDate(r.starts_at) })
+      .eq("event_id", r.id);
+  }
+  return syncSchedulerFinance(userId, calendarId, rows.map((r) => r.id));
+}
+
+/**
+ * 語音修改「確定」：只改時間、日期、地點、標題，人物、標籤、費用、司機、提醒設定都不動。
+ * 範圍規則同 updateEventAction（之後全部＝各筆維持原日期，套用新時刻與時長）。
+ * 回傳改之前的樣子，給「復原」用。spec：docs/specs/語音-修改與刪除行程.md
+ */
+export async function quickUpdateEventAction(
+  input: unknown,
+): Promise<ActionResult<{ before: QuickSnapshot; warning?: string }>> {
+  const parsed = quickUpdateSchema.safeParse(input);
+  if (!parsed.success) return fail("參數有誤");
+  const d = parsed.data;
+  try {
+    const { supabase, user } = await getAuthed();
+    const { data: current, error: curErr } = await supabase
+      .from("events")
+      .select("*")
+      .eq("id", d.id)
+      .single();
+    if (curErr || !current) return fail(curErr?.message ?? "找不到行程");
+
+    const newStartUtc = toUtc(d.startWall);
+    const newEndUtc = toUtc(d.endWall);
+    if (newEndUtc < newStartUtc) return fail("結束時間不可早於開始時間");
+
+    let targets = [current];
+    if (d.scope === "following" && current.recurrence_group_id) {
+      const { data: later } = await supabase
+        .from("events")
+        .select("*")
+        .eq("recurrence_group_id", current.recurrence_group_id)
+        .gte("starts_at", current.starts_at)
+        .order("starts_at", { ascending: true });
+      if (later && later.length) targets = later;
+    }
+
+    let title: string | null = null;
+    if (d.title) {
+      // 新標題照樣接「-主角名」
+      const { data: subs } = await supabase
+        .from("event_contacts")
+        .select("contact_id")
+        .eq("event_id", current.id)
+        .eq("role", "subject");
+      title = await titleWithSubjects(supabase, d.title, (subs ?? []).map((s) => s.contact_id), true);
+    }
+
+    const newStartTime = d.startWall.slice(11);
+    const durationMs = new Date(newEndUtc).getTime() - new Date(newStartUtc).getTime();
+    const before: QuickSnapshot = [];
+    const moved: { id: string; starts_at: string }[] = [];
+    for (const t of targets) {
+      let startsAt = newStartUtc;
+      let endsAt = newEndUtc;
+      if (t.id !== current.id) {
+        startsAt = toUtc(`${taipeiDate(t.starts_at)}T${newStartTime}`);
+        endsAt = new Date(new Date(startsAt).getTime() + durationMs).toISOString();
+      }
+      const { error } = await supabase
+        .from("events")
+        .update({
+          starts_at: startsAt,
+          ends_at: endsAt,
+          ...(title ? { title } : {}),
+          ...(d.location !== null ? { location: d.location || null } : {}),
+          edited_at: new Date().toISOString(),
+          edited_by: user.id,
+        })
+        .eq("id", t.id);
+      if (error) return fail(error.message);
+      before.push({ id: t.id, starts_at: t.starts_at, ends_at: t.ends_at, title: t.title, location: t.location });
+      moved.push({ id: t.id, starts_at: startsAt });
+    }
+    await resetTimeFlags(supabase, moved.map((m) => m.id));
+    const warning = await syncFinanceAfterMove(supabase, user.id, current.calendar_id, moved);
+
+    revalidatePath("/", "layout");
+    return { ok: true, data: { before, warning } };
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "操作失敗");
+  }
+}
+
+/** 復原語音修改：還原成改之前的時間、地點、標題 */
+export async function restoreQuickUpdateAction(snapshot: unknown): Promise<ActionResult> {
+  const parsed = z
+    .array(
+      z.object({
+        id: z.uuid(),
+        starts_at: z.string(),
+        ends_at: z.string(),
+        title: z.string().min(1).max(200),
+        location: z.string().nullable(),
+      }),
+    )
+    .min(1)
+    .max(400)
+    .safeParse(snapshot);
+  if (!parsed.success) return fail("參數有誤");
+  try {
+    const { supabase, user } = await getAuthed();
+    let calendarId: string | null = null;
+    for (const s of parsed.data) {
+      const { data, error } = await supabase
+        .from("events")
+        .update({
+          starts_at: s.starts_at,
+          ends_at: s.ends_at,
+          title: s.title,
+          location: s.location,
+          edited_at: new Date().toISOString(),
+          edited_by: user.id,
+        })
+        .eq("id", s.id)
+        .select("calendar_id")
+        .single();
+      if (error) return fail(error.message);
+      calendarId = data.calendar_id;
+    }
+    await resetTimeFlags(supabase, parsed.data.map((s) => s.id));
+    if (calendarId) await syncFinanceAfterMove(supabase, user.id, calendarId, parsed.data);
+    revalidatePath("/", "layout");
+    return { ok: true, data: undefined };
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "操作失敗");
+  }
+}
