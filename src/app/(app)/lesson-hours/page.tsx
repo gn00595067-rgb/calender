@@ -171,8 +171,9 @@ export default function LessonHoursPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {g.lessons.map((l) => (
-                          <tr key={l.eventId} className="border-b last:border-0 align-top">
+                        {g.lessons.map((l, i) => (
+                          // 各別上的行程拆成每人一列，同一個 eventId 會出現多次
+                          <tr key={`${l.eventId}-${i}`} className="border-b last:border-0 align-top">
                             <td className="whitespace-nowrap py-1.5 pr-2">{dayLabel(l.startsAt)}</td>
                             <td className="whitespace-nowrap py-1.5 pr-2">
                               {D.time(l.startsAt)}–{D.time(l.endsAt)}

@@ -39,7 +39,8 @@ export function useLessonHours(start: string, end: string) {
       const supabase = createClient();
       const { data: evRows, error } = await supabase
         .from("events")
-        .select("id, title, starts_at, ends_at, all_day")
+        // 用 *：0041 前沒有 lesson_mode，列出欄位會查詢失敗
+        .select("*")
         .gte("starts_at", taipeiDateStartUtcISO(start))
         .lt("starts_at", taipeiDateEndExclusiveUtcISO(end))
         .eq("all_day", false)
@@ -81,14 +82,20 @@ export function useLessonHours(start: string, end: string) {
         if (!teacher) continue;
         let g = groups.get(teacher.id);
         if (!g) groups.set(teacher.id, (g = { teacher, lessons: [] }));
-        g.lessons.push({
-          eventId: ev.id,
-          title: ev.title,
-          startsAt: ev.starts_at,
-          endsAt: ev.ends_at,
-          minutes: Math.max(0, Math.round((+new Date(ev.ends_at) - +new Date(ev.starts_at)) / 60000)),
-          students: students.map((s) => s.name),
-        });
+        const minutes = Math.max(0, Math.round((+new Date(ev.ends_at) - +new Date(ev.starts_at)) / 60000));
+        // 各別上（0041）：拆成每人一堂 1對1、時間平分（Phoenix 12/2：兩小時內哥哥妹妹各上一小時）
+        const separate = (ev as { lesson_mode?: string | null }).lesson_mode === "separate" && students.length > 1;
+        const groupsOf = separate ? students.map((s) => [s]) : [students];
+        for (const ss of groupsOf) {
+          g.lessons.push({
+            eventId: ev.id,
+            title: ev.title,
+            startsAt: ev.starts_at,
+            endsAt: ev.ends_at,
+            minutes: separate ? Math.round(minutes / students.length) : minutes,
+            students: ss.map((s) => s.name),
+          });
+        }
       }
       return [...groups.values()].sort((a, b) => b.lessons.length - a.lessons.length);
     },

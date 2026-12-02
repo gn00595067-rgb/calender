@@ -118,3 +118,58 @@ const NON_LESSON_RE = /談話|談事|會議|開會|面談|約談|討論|溝通|�
 export function looksNonLesson(title: string): boolean {
   return NON_LESSON_RE.test(title);
 }
+
+/** 上課方式：一起上（1對N，依人數挑方案）或各別上（每位主角各 1對1，時間平分）。spec：docs/specs/上課方式-一起上或各別上.md */
+export type LessonMode = "together" | "separate";
+
+/** 這堂的方案與金額（依上課方式） */
+export interface LessonQuote {
+  /** 記在財務快照的方案（各別上＝第一位小孩的方案） */
+  plan: RatePlan;
+  /** 應付總額（含加收） */
+  amount: number;
+  /** 快照用的上課形式名稱：「1對2」或「1對1×2（各別上）」 */
+  label: string;
+  /** 快照用的班型人數 */
+  headcount: number;
+}
+
+/** 各別上要成立：主角兩位以上 */
+export function isSeparate(mode: LessonMode | null | undefined, subjectIds: string[]): boolean {
+  return mode === "separate" && subjectIds.length > 1;
+}
+
+/**
+ * 依上課方式算這堂：
+ * - 一起上：pickPlan(全部主角)，planAmount(總時間)。
+ * - 各別上：每位小孩各挑方案（跟只選他一個人時一樣），每人時間＝總時間÷人數，方案金額加總；
+ *   加收（交通費）只算一次（老師只來一趟），用第一位小孩那個方案的。
+ */
+export function quoteLesson(
+  plans: RatePlan[],
+  subjectIds: string[],
+  minutes: number,
+  mode: LessonMode | null | undefined,
+): LessonQuote | null {
+  if (!isSeparate(mode, subjectIds)) {
+    const plan = pickPlan(plans, subjectIds);
+    return plan ? { plan, amount: planAmount(plan, minutes), label: plan.label, headcount: plan.headcount } : null;
+  }
+  const each = minutes / subjectIds.length;
+  const perKid = subjectIds.map((id) => pickPlan(plans, [id]));
+  const first = perKid[0];
+  if (!first || perKid.some((p) => !p)) return null;
+  const base = perKid.reduce((s, p) => s + planBaseAmount(p!, each), 0);
+  return {
+    plan: first,
+    amount: base + (first.extra_fee || 0),
+    label: separateLabel(perKid.map((p) => p!.label)),
+    headcount: first.headcount,
+  };
+}
+
+/** 各別上的名稱：同一種方案「1對1×2（各別上）」；不同方案「各別上：妹妹鋼琴＋哥哥鋼琴」 */
+function separateLabel(labels: string[]): string {
+  const uniq = [...new Set(labels)];
+  return uniq.length === 1 ? `${uniq[0]}×${labels.length}（各別上）` : `各別上：${labels.join("＋")}`;
+}

@@ -6,8 +6,8 @@ import {
   extraLabel,
   isMonthlyPlan,
   looksNonLesson,
-  pickPlan,
-  planAmount,
+  quoteLesson,
+  type LessonMode,
   type RatePlan,
 } from "@/lib/rate-plans";
 
@@ -77,15 +77,17 @@ async function billingTeacher(
   return null;
 }
 
-/** 這堂課要記的上課形式；不是上課（整日、談話開會）或沒有收費老師時為 null */
-function lessonPlan(
+/** 這堂課要記的上課形式與金額；不是上課（整日、談話開會）或沒有收費老師時為 null */
+function lessonQuote(
   teacher: BillingTeacher | null,
   subjectIds: string[],
   title: string,
   allDay: boolean,
+  minutes: number,
+  mode: LessonMode | null | undefined,
 ) {
   if (!teacher || allDay || looksNonLesson(title)) return null;
-  return pickPlan(teacher.plans, subjectIds);
+  return quoteLesson(teacher.plans, subjectIds, minutes, mode);
 }
 
 /**
@@ -94,14 +96,21 @@ function lessonPlan(
  */
 export async function previewSchedulerLesson(
   userId: string,
-  input: { calendarId: string; participantIds: string[]; subjectIds: string[]; title: string; allDay: boolean },
+  input: {
+    calendarId: string;
+    participantIds: string[];
+    subjectIds: string[];
+    title: string;
+    allDay: boolean;
+    lessonMode?: LessonMode | null;
+  },
 ): Promise<{ teacher: string; label: string } | null> {
   const admin = createAdminClient();
   const ownerId = await schedulerOwner(admin, userId, input.calendarId);
   if (!ownerId) return null;
   const teacher = await billingTeacher(admin, ownerId, input.participantIds);
-  const plan = lessonPlan(teacher, input.subjectIds, input.title, input.allDay);
-  return teacher && plan ? { teacher: teacher.name, label: plan.label } : null;
+  const q = lessonQuote(teacher, input.subjectIds, input.title, input.allDay, 60, input.lessonMode);
+  return teacher && q ? { teacher: teacher.name, label: q.label } : null;
 }
 
 /**
@@ -162,10 +171,8 @@ export async function syncSchedulerFinance(
   if (!ownerId) return;
 
   const [{ data: events }, { data: links }, { data: existing }] = await Promise.all([
-    admin
-      .from("events")
-      .select("id, title, starts_at, ends_at, all_day, calendar_id, creator_id")
-      .in("id", eventIds),
+    // 用 *：0041 前沒有 lesson_mode，列出欄位會查詢失敗
+    admin.from("events").select("*").in("id", eventIds),
     admin.from("event_contacts").select("event_id, contact_id, role").in("event_id", eventIds),
     admin.from("finance_records").select("id, event_id, is_settled, payment_method, rate_plan_id").in("event_id", eventIds),
   ]);
@@ -202,15 +209,17 @@ export async function syncSchedulerFinance(
 
   for (const ev of events ?? []) {
     const subjectIds = ids("subject", ev.id);
-    const plan = lessonPlan(teacher, subjectIds, ev.title, ev.all_day);
+    const minutes = (new Date(ev.ends_at).getTime() - new Date(ev.starts_at).getTime()) / 60000;
+    const mode = ((ev as { lesson_mode?: string | null }).lesson_mode ?? null) as LessonMode | null;
+    const quote = lessonQuote(teacher, subjectIds, ev.title, ev.all_day, minutes, mode);
+    const plan = quote?.plan ?? null;
     const old = (existing ?? []).find((f) => f.event_id === ev.id);
     // 家長手動記的費用（沒有用收費方案，例如 Elsa 用 Peggy 帳號 key 的）一律不動：
     // 行程改成家庭老師登錄後，她改時間或人物也不能把原本的金額蓋掉或刪掉（秘書 11/20）
     if (old && (lockedByParent(old) || !old.rate_plan_id)) continue;
 
-    const minutes = (new Date(ev.ends_at).getTime() - new Date(ev.starts_at).getTime()) / 60000;
     const salaried = isMonthlyPlan(plan);
-    const amount = plan ? planAmount(plan, minutes) : 0;
+    const amount = quote?.amount ?? 0;
     if (!teacher || !plan || (amount <= 0 && !salaried)) {
       if (old) await admin.from("finance_records").delete().eq("id", old.id);
       continue;
@@ -229,8 +238,8 @@ export async function syncSchedulerFinance(
       covered_by_prepaid: !!prepaidAccountId,
       contact_id: teacher.id,
       rate_plan_id: plan.id,
-      lesson_label: plan.label,
-      headcount: plan.headcount,
+      lesson_label: quote!.label,
+      headcount: quote!.headcount,
       learner_count: subjectIds.length || null,
       extra_fee: plan.extra_fee || null,
       extra_label: plan.extra_fee ? extraLabel(plan) : null,

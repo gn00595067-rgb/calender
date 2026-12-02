@@ -123,6 +123,8 @@ const baseEventSchema = z.object({
   suffixSubjects: z.boolean().optional().default(true),
   tagNames: z.array(z.string().trim().min(1).max(30)).default([]),
   finance: financeSchema.optional().nullable(),
+  // 上課方式（0041）：主角兩位以上時，各別上＝每人各 1對1、時間平分；沒帶＝不動
+  lessonMode: z.enum(["together", "separate"]).optional(),
   // 司機接送；null＝不需要司機
   driver: z
     .object({
@@ -172,6 +174,26 @@ async function writeTravel(
   if (error) {
     console.error("[events] travel", error.message);
     return travel ? TRAVEL_NOT_SAVED : undefined;
+  }
+}
+
+const LESSON_MODE_NOT_SAVED =
+  "行程已存好；「各別上」這次沒存到（系統更新中，0041），費用先照一起上算，請通知管理者。";
+
+/** 上課方式另外寫（同車程：0041 未套用時行程本身照樣存得進去）；沒帶＝不動 */
+async function writeLessonMode(
+  supabase: Supa,
+  ids: string[],
+  mode: EventInput["lessonMode"],
+): Promise<string | undefined> {
+  if (mode === undefined || ids.length === 0) return;
+  const { error } = await supabase
+    .from("events")
+    .update({ lesson_mode: mode === "separate" ? "separate" : null } as never)
+    .in("id", ids);
+  if (error) {
+    console.error("[events] lesson_mode", error.message);
+    return mode === "separate" ? LESSON_MODE_NOT_SAVED : undefined;
   }
 }
 
@@ -419,7 +441,9 @@ async function insertOccurrences(
   );
   if (res.error) return { error: res.error.message };
   const events = res.data ?? [];
-  const travelWarning = await writeTravel(supabase, events.map((e) => e.id), d.travel);
+  const travelWarning =
+    (await writeTravel(supabase, events.map((e) => e.id), d.travel)) ??
+    (await writeLessonMode(supabase, events.map((e) => e.id), d.lessonMode));
 
   const tagIds = await resolveTagIds(supabase, userId, d.tagNames);
   await writeRelations(
@@ -595,6 +619,7 @@ export async function updateEventAction(
     await supabase.from("events").update({ reminder2_push_sent_at: null }).in("id", targetIds);
     // 車程／該出門了（0027）；時間改了也要重新推「該出門了」
     warning = (await writeTravel(supabase, targetIds, d.travel)) ?? warning;
+    warning = (await writeLessonMode(supabase, targetIds, d.lessonMode)) ?? warning;
     if (d.travel === undefined) {
       await supabase.from("events").update({ leave_push_sent_at: null }).in("id", targetIds);
     }
@@ -738,6 +763,7 @@ export async function previewSchedulerLessonAction(input: {
   subjectIds: string[];
   title: string;
   allDay: boolean;
+  lessonMode?: "together" | "separate" | null;
 }): Promise<ActionResult<{ teacher: string; label: string } | null>> {
   const parsed = z
     .object({
@@ -746,6 +772,7 @@ export async function previewSchedulerLessonAction(input: {
       subjectIds: z.array(z.uuid()).max(30),
       title: z.string().max(120),
       allDay: z.boolean(),
+      lessonMode: z.enum(["together", "separate"]).nullable().optional(),
     })
     .safeParse(input);
   if (!parsed.success) return fail("參數有誤");

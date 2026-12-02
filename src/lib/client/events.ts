@@ -48,6 +48,8 @@ export interface CalEvent {
   driver: DriverInfo | null;
   /** 估算車程與「該出門了」（0027）；沒估算過為 null */
   travel: TravelInfo | null;
+  /** 上課方式（0041）：separate＝各別上（每位主角各 1對1，時間平分）；null＝一起上 */
+  lessonMode?: "separate" | null;
   /** 老師的規則（0030）：人物名字 → 規則；只放有寫的 */
   contactRules?: Record<string, string>;
   /** 待審核的提議（0030）：只在擁有者的月曆上用虛線顯示，不是正式行程 */
@@ -89,6 +91,8 @@ type EventRowLite = {
   travel_minutes?: number | null;
   travel_origin?: string | null;
   leave_minutes?: number | null;
+  // 0041 上課方式
+  lesson_mode?: string | null;
 };
 
 /** 將行程原始列補上人物／標籤／財務／回饋數等關聯 */
@@ -203,6 +207,7 @@ export async function enrichEvents(rows: EventRowLite[]): Promise<CalEvent[]> {
       e.travel_minutes == null
         ? null
         : { minutes: e.travel_minutes, origin: e.travel_origin ?? null, leaveMinutes: e.leave_minutes ?? null },
+    lessonMode: e.lesson_mode === "separate" ? "separate" : null,
   }));
 }
 

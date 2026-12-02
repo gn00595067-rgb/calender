@@ -75,6 +75,8 @@ import {
   isMonthlyPlan,
   pickPlan,
   planAmount,
+  quoteLesson,
+  type LessonMode,
   planSummary,
   splitAmount,
   looksNonLesson,
@@ -123,6 +125,8 @@ interface FormValues {
   financeSettled: boolean;
   /** 收費方案（1對1／1對2…）；老師沒設方案時為 null */
   financePlanId: string | null;
+  /** 上課方式（主角兩位以上才有意義）：一起上（1對N）或各別上（各 1對1、時間平分）——Phoenix 12/2 */
+  lessonMode: LessonMode;
   /** 司機接送 */
   driverEnabled: boolean;
   driverTrip: DriverTrip;
@@ -289,6 +293,7 @@ export function EventModal({
       financePrepaidAccountId: null,
       financeSettled: false,
       financePlanId: null,
+      lessonMode: "together",
       driverEnabled: draft?.needsDriver ?? false,
       driverTrip: "round",
       driverPickupMinutes: DEFAULT_PICKUP_MINUTES,
@@ -353,6 +358,7 @@ export function EventModal({
         financePrepaidAccountId: null,
         financeSettled: false,
         financePlanId: null,
+        lessonMode: event.lessonMode === "separate" ? "separate" : "together",
         driverEnabled: !!event.driver,
         driverTrip: event.driver?.trip ?? "round",
         driverPickupMinutes: event.driver?.pickupMinutes ?? DEFAULT_PICKUP_MINUTES,
@@ -503,6 +509,7 @@ export function EventModal({
         subjectIds: getValues("subjectIds"),
         title: watchedTitle ?? "",
         allDay: !!watchedAllDay,
+        lessonMode: getValues("lessonMode"),
       });
       if (alive) setLessonPreview(res.ok ? res.data : null);
     }, 400);
@@ -511,7 +518,7 @@ export function EventModal({
       clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, isSchedulerCal, calendarId, participantIds.join(","), watch("subjectIds").join(","), watchedTitle, watchedAllDay]);
+  }, [open, isSchedulerCal, calendarId, participantIds.join(","), watch("subjectIds").join(","), watchedTitle, watchedAllDay, watch("lessonMode")]);
 
   // 收費老師：相關人物中（依選取順序）第一位有收費方案者
   const billingContact =
@@ -523,7 +530,17 @@ export function EventModal({
   const financePlanId = watch("financePlanId");
   const selectedPlan = plans.find((p) => p.id === financePlanId) ?? null;
   const durationMin = Math.max(diffMinutes(startWall, endWall), 0);
-  const suggestedAmount = selectedPlan ? planAmount(selectedPlan, durationMin) : null;
+  // 各別上（主角兩位以上）：每位小孩各自的方案、時間平分加總，交通費只算一次
+  const lessonMode = watch("lessonMode");
+  const separateQuote =
+    lessonMode === "separate" && subjectIds.length > 1
+      ? quoteLesson(plans, subjectIds, durationMin, "separate")
+      : null;
+  const suggestedAmount = separateQuote
+    ? separateQuote.amount
+    : selectedPlan
+      ? planAmount(selectedPlan, durationMin)
+      : null;
   const maxHeadcount = plans.reduce((m, p) => Math.max(m, p.headcount), 0);
   // 這次編輯改了時長或上課形式 → 金額要重算（Peggy 回饋：灰字提示很容易沒看到）
   const origDuration = event
@@ -647,11 +664,14 @@ export function EventModal({
   useEffect(() => {
     if (!canFinance || plans.length === 0) return;
     const current = plans.find((p) => p.id === getValues("financePlanId"));
-    if (planManualRef.current && current) return;
-    const next = pickPlan(plans, getValues("subjectIds"));
+    const sids = getValues("subjectIds");
+    const separate = getValues("lessonMode") === "separate" && sids.length > 1;
+    if (planManualRef.current && current && !separate) return;
+    // 各別上：方案記第一位小孩的（快照用）；一起上依人數挑
+    const next = separate ? pickPlan(plans, [sids[0]]) : pickPlan(plans, sids);
     if (next && next.id !== current?.id) setValue("financePlanId", next.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [billingContact?.id, subjectIds.join(","), plans.length, canFinance]);
+  }, [billingContact?.id, subjectIds.join(","), plans.length, canFinance, lessonMode]);
 
   // 方案／時長變動、或手動打開財務 → 重算金額（使用者沒手動改過才覆蓋）
   const financeOn = watch("financeEnabled");
@@ -799,8 +819,8 @@ export function EventModal({
             // 方案快照：舊費率暫代的方案（未套 0008）沒有真正 id，只存名稱
             ratePlanId:
               selectedPlan && !isLegacyPlanId(selectedPlan.id) ? selectedPlan.id : null,
-            lessonLabel: selectedPlan?.label ?? null,
-            headcount: selectedPlan?.headcount ?? null,
+            lessonLabel: separateQuote?.label ?? selectedPlan?.label ?? null,
+            headcount: separateQuote?.headcount ?? selectedPlan?.headcount ?? null,
             learnerCount: v.subjectIds.length > 0 ? v.subjectIds.length : null,
             salaried,
             extraFee: selectedPlan?.extra_fee || null,
@@ -837,6 +857,7 @@ export function EventModal({
               finance,
               driver,
               travel: travelPayload,
+              lessonMode: v.subjectIds.length > 1 ? v.lessonMode : "together",
             })
           : await updateEventAction({
               id: event!.id,
@@ -858,6 +879,7 @@ export function EventModal({
               finance,
               driver,
               travel: travelPayload,
+              lessonMode: v.subjectIds.length > 1 ? v.lessonMode : "together",
               addDates,
               recurrenceRule:
                 !isRecurringEdit && v.recurrence !== "none" && v.recurrence !== "dates"
@@ -1246,6 +1268,25 @@ export function EventModal({
                   .filter((c) => !!c?.rules?.trim())
                   .map((c) => ({ name: c!.name, rules: c!.rules!.trim() }))}
               />
+              {/* 上課方式：主角兩位以上、有選老師才出現（Phoenix 12/2：兩小時內哥哥妹妹各上一小時，不用拆兩個行程） */}
+              {subjectIds.length > 1 && participantIds.length > 0 && (
+                <Controller
+                  control={control}
+                  name="lessonMode"
+                  render={({ field }) => (
+                    <LessonModePicker
+                      value={field.value}
+                      count={subjectIds.length}
+                      minutes={durationMin}
+                      onChange={(m) => {
+                        // 換上課方式＝要用新算法的價錢
+                        amountTouchedRef.current = false;
+                        field.onChange(m);
+                      }}
+                    />
+                  )}
+                />
+              )}
               {isSchedulerCal && (
                 <SchedulerLessonNote preview={lessonPreview} hasParticipants={participantIds.length > 0} />
               )}
@@ -1609,7 +1650,12 @@ export function EventModal({
                 )}
                 {watch("financeEnabled") && (
                   <div className="mt-3 space-y-3">
-                    {billingContact && plans.length > 0 && (
+                    {separateQuote && (
+                      <p className="rounded-md bg-sky-50 px-3 py-2 text-xs text-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
+                        上課形式：<b>{separateQuote.label}</b>（每人 {Math.round(durationMin / subjectIds.length)} 分鐘，各用自己的方案；加收只算一次）
+                      </p>
+                    )}
+                    {billingContact && plans.length > 0 && !separateQuote && (
                       <LessonPlanPicker
                         contactName={billingContact.name}
                         plans={plans}
@@ -1865,9 +1911,51 @@ function SchedulerLessonNote({
   }
   return (
     <p className="rounded-md bg-sky-50 px-3 py-2 text-xs text-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
-      會記成 <b>{preview.teacher}</b> 的 <b>{preview.label}</b> 課（依「誰的行程」選了幾個小孩自動判斷；
+      會記成 <b>{preview.teacher}</b> 的 <b>{preview.label}</b> 課（依「誰的行程」選了幾個小孩與「上課方式」判斷；
       只有一個小孩上就把另一個拿掉）。費用會自動記到家長那邊，你看不到金額。
     </p>
+  );
+}
+
+/** 上課方式：一起上（1對N）或各別上（各 1對1，時間平分） */
+function LessonModePicker({
+  value,
+  count,
+  minutes,
+  onChange,
+}: {
+  value: LessonMode;
+  count: number;
+  minutes: number;
+  onChange: (m: LessonMode) => void;
+}) {
+  const each = minutes > 0 ? Math.round(minutes / count) : null;
+  const opts: { v: LessonMode; title: string; sub: string }[] = [
+    { v: "together", title: `一起上（1對${count}）`, sub: `${count} 個小孩同一堂` },
+    { v: "separate", title: "各別上（各 1對1）", sub: each ? `時間平分，每人 ${each} 分鐘` : "時間平分" },
+  ];
+  return (
+    <div className="space-y-1.5">
+      <Label className="text-xs">上課方式</Label>
+      <div role="radiogroup" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {opts.map((o) => (
+          <button
+            key={o.v}
+            type="button"
+            role="radio"
+            aria-checked={value === o.v}
+            onClick={() => onChange(o.v)}
+            className={cn(
+              "min-h-11 rounded-md border px-3 py-2 text-left text-sm",
+              value === o.v ? "border-primary bg-primary/10 font-medium" : "hover:bg-muted",
+            )}
+          >
+            {o.title}
+            <span className="block text-xs font-normal text-muted-foreground">{o.sub}</span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
