@@ -25,6 +25,7 @@ import {
   CalendarSearch,
   School,
   LayoutGrid,
+  Clock,
   type LucideIcon,
 } from "lucide-react";
 
@@ -43,6 +44,7 @@ export const MAIN_NAV: NavItem[] = [
   { href: "/recent", label: "新增紀錄", icon: ClipboardCheck },
   { href: "/learning", label: "學習回饋", icon: GraduationCap },
   { href: "/subjects", label: "各科儀表板", icon: LayoutGrid },
+  { href: "/lesson-hours", label: "上課時數", icon: Clock },
   { href: "/classrooms", label: "教室資料", icon: School },
   { href: "/tutoring", label: "家教填報", icon: NotebookPen },
   { href: "/reports", label: "報表結算", icon: BarChart3 },
@@ -73,6 +75,7 @@ export const TUTOR_MAIN_HREFS = new Set([
   "/recent",
   "/learning",
   "/subjects",
+  "/lesson-hours",
   "/classrooms",
   "/tutoring",
 ]);
