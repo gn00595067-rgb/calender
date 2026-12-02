@@ -968,3 +968,62 @@ export async function restoreQuickUpdateAction(snapshot: unknown): Promise<Actio
     return fail(e instanceof Error ? e.message : "操作失敗");
   }
 }
+
+// ---------------- 司機：貼上接送清單，掛到既有行程 ----------------
+
+const attachDriverSchema = z.object({
+  id: z.uuid(),
+  driver: z.object({
+    trip: z.enum(["to", "from", "round"]),
+    pickupMinutes: z.number().int().min(0).max(600),
+    pickupLocation: z.string().trim().max(200).nullable(),
+    dropoffLocation: z.string().trim().max(200).nullable(),
+    /** null＝清單沒寫，保留原本給司機的備註 */
+    note: z.string().trim().max(500).nullable(),
+  }),
+  /** 清單上的回程時間跟行程結束不同：改成這個（台北牆上時間）；null＝不動 */
+  endWall: wall.nullable(),
+});
+
+/**
+ * 既有行程只補司機設定（與回程時間對應的結束時間），人物、標籤、費用、提醒設定都不動。
+ * spec：docs/specs/司機-貼上接送清單匯入.md
+ */
+export async function attachDriverTripAction(input: unknown): Promise<ActionResult> {
+  const parsed = attachDriverSchema.safeParse(input);
+  if (!parsed.success) return fail("參數有誤");
+  const d = parsed.data;
+  try {
+    const { supabase, user } = await getAuthed();
+    const { data: current, error: curErr } = await supabase
+      .from("events")
+      .select("id, calendar_id, starts_at, driver_note")
+      .eq("id", d.id)
+      .single();
+    if (curErr || !current) return fail(curErr?.message ?? "找不到行程");
+
+    const endsAt = d.endWall ? toUtc(d.endWall) : null;
+    if (endsAt && endsAt <= current.starts_at) return fail("回程時間比行程開始還早");
+
+    const { error } = await supabase
+      .from("events")
+      .update({
+        ...driverColumns({ ...d.driver, note: d.driver.note ?? current.driver_note }),
+        ...(endsAt ? { ends_at: endsAt } : {}),
+        edited_at: new Date().toISOString(),
+        edited_by: user.id,
+      })
+      .eq("id", d.id);
+    if (error) return fail(error.message);
+    if (endsAt) {
+      await resetTimeFlags(supabase, [d.id]);
+      await syncFinanceAfterMove(supabase, user.id, current.calendar_id, [
+        { id: d.id, starts_at: current.starts_at },
+      ]);
+    }
+    revalidatePath("/", "layout");
+    return { ok: true, data: undefined };
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "操作失敗");
+  }
+}

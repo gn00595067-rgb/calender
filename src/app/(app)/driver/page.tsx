@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useAppData } from "@/components/app/app-data";
+import { PasteTripsDialog } from "@/components/driver/paste-trips-dialog";
 import { fetchEventsInRange } from "@/lib/client/events";
 import {
   taipeiDateEndExclusiveUtcISO,
@@ -124,7 +125,15 @@ export default function DriverSchedulePage() {
         title="司機行程"
         description="整理需要司機接送的行程，一鍵複製貼到 LINE，或列印給司機。"
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <PasteTripsDialog
+              onSaved={(d) => {
+                // 存完直接看那一天，對一下就能複製給司機
+                setPreset("custom");
+                setCustomStart(d);
+                setCustomEnd(d);
+              }}
+            />
             <Button variant="outline" onClick={print} disabled={legs.length === 0}>
               <Printer className="size-4" />
               列印／PDF
