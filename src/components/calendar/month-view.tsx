@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState } from "react";
+import { useHolidays } from "@/lib/client/holidays";
 import { isSelfEvent } from "@/lib/event-owner";
 import { format, isSameMonth, isToday } from "date-fns";
 import { CalendarRange, Plus } from "lucide-react";
@@ -282,6 +283,8 @@ export function MonthView({
 
   // 連續週：捲動時看畫面最上面那列是幾月（以該週最後一天為準：捲到含 12/1 那週就算 12 月）
   const todayDs = format(zoned(new Date()), "yyyy-MM-dd");
+  // 國定假日（Peggy 12/3：提早看到連假好安排活動）
+  const holidays = useHolidays(days.map((d) => d.getFullYear()));
   const headRef = useRef<HTMLDivElement>(null);
   const weeksRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -393,6 +396,7 @@ export function MonthView({
                     "cursor-pointer border-b",
                     i < 6 && "border-r",
                     !inMonth && "bg-muted/30",
+                    !today && holidays.has(ds) && "bg-rose-50 dark:bg-rose-950/25",
                     today &&
                       "bg-amber-50 ring-2 ring-inset ring-amber-400 dark:bg-amber-950/30 dark:ring-amber-500/70",
                   )}
@@ -409,10 +413,18 @@ export function MonthView({
                   key={`head-${ds}`}
                   style={{ gridColumn: i + 1, gridRow: 1 }}
                   className={cn(
-                    "pointer-events-none flex items-center gap-1 p-1 [&_button]:pointer-events-auto",
+                    "pointer-events-none flex items-center gap-1 p-1 [&_button]:pointer-events-auto max-sm:flex-wrap",
                     !inMonth && "text-muted-foreground",
                   )}
                 >
+                  {holidays.get(ds) && (
+                    <span
+                      title={holidays.get(ds)!.full}
+                      className="min-w-0 truncate text-[11px] font-semibold text-rose-600 dark:text-rose-400 max-sm:order-last max-sm:basis-full max-sm:text-center max-sm:text-[10px]"
+                    >
+                      {holidays.get(ds)!.name}
+                    </span>
+                  )}
                   {canCreate && (
                     <button
                       type="button"

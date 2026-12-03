@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useHolidays } from "@/lib/client/holidays";
 import { format, isToday } from "date-fns";
 import { zoned, layoutDay } from "@/lib/calendar-utils";
 import { cn } from "@/lib/utils";
@@ -76,6 +77,7 @@ export function TimeGridView({
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const isSingle = days.length === 1;
+  const holidays = useHolidays(days.map((d) => d.getFullYear()));
   // 手機週檢視（7 天擠一頁）：比 Google 更重可讀性——加高、只放標題、底色加深
   const narrow = useNarrow();
   const compact = narrow && !isSingle;
@@ -127,6 +129,7 @@ export function TimeGridView({
               className={cn(
                 "border-r py-2 text-center last:border-r-0",
                 today && "bg-amber-50/60 dark:bg-amber-950/20",
+                !today && holidays.has(ds) && "bg-rose-50 dark:bg-rose-950/25",
                 clickable && "cursor-pointer hover:bg-accent",
               )}
             >
@@ -141,6 +144,14 @@ export function TimeGridView({
               >
                 {format(day, "d")}
               </div>
+              {holidays.get(ds) && (
+                <div
+                  title={holidays.get(ds)!.full}
+                  className="mt-0.5 truncate px-0.5 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+                >
+                  {holidays.get(ds)!.name}
+                </div>
+              )}
             </div>
           );
         })}

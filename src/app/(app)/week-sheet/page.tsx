@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useHolidays } from "@/lib/client/holidays";
 import { useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, Plus, Printer, Star } from "lucide-react";
 import { PageHeader } from "@/components/app/page-header";
@@ -367,6 +368,8 @@ function WeekBlock({
 }) {
   const hours = toH - fromH;
   const height = hours * PX_PER_HOUR;
+  // 國定假日（Peggy 12/3）：表頭標名稱、淡紅底
+  const holidays = useHolidays(days.map((d) => Number(d.slice(0, 4))));
   // 不足 7 天的最後一段也維持 7 欄寬，欄寬才和上面對齊
   const cols = `4rem repeat(7, minmax(0, 1fr))`;
   const banners = layoutBanners(events, days);
@@ -388,10 +391,21 @@ function WeekBlock({
             {days.map((ds) => (
               <div
                 key={ds}
-                className={cn("border-r py-1.5 text-center text-sm last:border-r-0", ds === today && "bg-primary/15")}
+                className={cn(
+                  "border-r py-1.5 text-center text-sm last:border-r-0",
+                  ds === today ? "bg-primary/15" : holidays.has(ds) && "bg-rose-50 dark:bg-rose-950/25",
+                )}
               >
                 <span className="font-semibold">週{dow(ds)}</span>{" "}
                 <span className="text-muted-foreground">{md(ds)}</span>
+                {holidays.get(ds) && (
+                  <span
+                    title={holidays.get(ds)!.full}
+                    className="ml-1 font-semibold text-rose-600 dark:text-rose-400"
+                  >
+                    {holidays.get(ds)!.name}
+                  </span>
+                )}
               </div>
             ))}
           </div>
