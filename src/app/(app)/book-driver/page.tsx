@@ -196,7 +196,8 @@ export default function BookDriverPage() {
   const clashMsg = serverClash ?? (hit.length ? clashText(hit) : null);
 
   return (
-    <div className="mx-auto max-w-2xl">
+    // 底部留白：右下角「開啟提醒通知」浮動鈕會蓋住最後一筆的「取消」
+    <div className="mx-auto max-w-2xl pb-24">
       <PageHeader title="預約用車" description="預約司機接送；送出就成立，司機行程會自動更新。" />
 
       <div className="space-y-4 rounded-xl border bg-card p-4">
@@ -266,16 +267,29 @@ export default function BookDriverPage() {
           ))}
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1.5">
-            <Label className="text-xs">{needGo ? "從哪裡出發" : "回程送到"}</Label>
-            <Input value={needGo ? from : backTo || from} onChange={(e) => (needGo ? setFrom(e.target.value) : setBackTo(e.target.value))} placeholder="公司" />
+        {needGo ? (
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs">從哪裡出發</Label>
+              <Input value={from} onChange={(e) => setFrom(e.target.value)} placeholder="公司" />
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">要去哪裡</Label>
+              <Input value={to} onChange={(e) => setTo(e.target.value)} placeholder="例：國稅局中正分局" />
+            </div>
           </div>
-          <div className="space-y-1.5">
-            <Label className="text-xs">{needGo ? "要去哪裡" : "去哪裡接"}</Label>
-            <Input value={to} onChange={(e) => setTo(e.target.value)} placeholder="例：國稅局中正分局" />
+        ) : (
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs">去哪裡接</Label>
+              <Input value={to} onChange={(e) => setTo(e.target.value)} placeholder="例：國稅局中正分局" />
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs">送到哪裡</Label>
+              <Input value={backTo || from} onChange={(e) => setBackTo(e.target.value)} placeholder="公司" />
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           {needGo && (
