@@ -220,8 +220,9 @@ export function PasteMessageDialog() {
                   <Label className="text-xs">標題</Label>
                   <Input value={main.title} onChange={(e) => setMain({ ...main, title: e.target.value })} />
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="space-y-1">
+                {/* 手機上三欄會把日期、時間擠到看不見：日期一行、開始結束並排 */}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  <div className="col-span-2 space-y-1 sm:col-span-1">
                     <Label className="text-xs">日期</Label>
                     <Input type="date" value={main.date} onChange={(e) => setMain({ ...main, date: e.target.value })} />
                   </div>
