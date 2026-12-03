@@ -264,6 +264,11 @@ function toUtc(wallStr: string): string {
   return fromZonedTime(wallStr, TIME_ZONE).toISOString();
 }
 
+/** UTC ISO → 台北星期幾（0＝日） */
+function taipeiWeekday(iso: string): number {
+  return new Date(`${taipeiDate(iso)}T12:00:00Z`).getUTCDay();
+}
+
 /** UTC ISO → 台北曆日 yyyy-MM-dd（非 UTC 直接切片，避免凌晨行程日期偏移） */
 function taipeiDate(iso: string): string {
   return new Date(iso).toLocaleString("sv-SE", { timeZone: TIME_ZONE }).slice(0, 10);
@@ -710,8 +715,12 @@ export async function updateEventAction(
 export async function deleteEventAction(
   id: string,
   scope: "this" | "following",
+  /** 之後全部時只刪這個星期幾（台北，0＝日）；語音「每週五的…」用，系列裡的週六不動 */
+  weekday?: number | null,
 ): Promise<ActionResult> {
   if (!z.uuid().safeParse(id).success) return fail("參數有誤");
+  if (weekday != null && !z.number().int().min(0).max(6).safeParse(weekday).success)
+    return fail("參數有誤");
   try {
     const { supabase, user } = await getAuthed();
     // finance_records.event_id 是 on delete set null，不先刪會留下「（無關聯行程）」孤兒費用
@@ -728,18 +737,20 @@ export async function deleteEventAction(
         .eq("id", id)
         .single();
       if (current?.recurrence_group_id) {
-        const { data: targets } = await supabase
+        const { data: all } = await supabase
           .from("events")
-          .select("id")
+          .select("id, starts_at")
           .eq("recurrence_group_id", current.recurrence_group_id)
           .gte("starts_at", current.starts_at);
-        const finErr = await deleteFinance((targets ?? []).map((t) => t.id));
+        const targets = (all ?? []).filter(
+          (t) => weekday == null || taipeiWeekday(t.starts_at) === weekday,
+        );
+        const finErr = await deleteFinance(targets.map((t) => t.id));
         if (finErr) return fail(finErr.message);
         const { error } = await supabase
           .from("events")
           .delete()
-          .eq("recurrence_group_id", current.recurrence_group_id)
-          .gte("starts_at", current.starts_at);
+          .in("id", targets.map((t) => t.id));
         if (error) return fail(error.message);
         revalidatePath("/", "layout");
         return { ok: true, data: undefined };
@@ -805,6 +816,8 @@ const quickUpdateSchema = z.object({
   endWall: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),
   title: z.string().trim().min(1).max(120).nullable(),
   location: z.string().trim().max(200).nullable(),
+  /** 之後全部時只改這個星期幾（台北，0＝日）；「每週五的桌球改十點」，系列裡的週六不動 */
+  weekday: z.number().int().min(0).max(6).nullable().optional(),
 });
 
 /** 改之前的樣子（復原用） */
@@ -874,7 +887,10 @@ export async function quickUpdateEventAction(
         .eq("recurrence_group_id", current.recurrence_group_id)
         .gte("starts_at", current.starts_at)
         .order("starts_at", { ascending: true });
-      if (later && later.length) targets = later;
+      const sameDay = (later ?? []).filter(
+        (t) => d.weekday == null || taipeiWeekday(t.starts_at) === d.weekday,
+      );
+      if (sameDay.length) targets = sameDay;
     }
 
     let title: string | null = null;

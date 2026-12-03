@@ -40,6 +40,8 @@ export interface VoiceTargetRequest {
   rangeEnd: string | null;
   /** 原本那筆幾點（HH:mm）；關鍵字對不到時靠它從當天挑 */
   targetTime?: string | null;
+  /** 限定星期幾（台北，0＝日）：「每週五的桌球」只列、只改星期五那幾筆 */
+  weekday?: number | null;
   scope: "one" | "series";
   changes: {
     title: string | null;
@@ -89,7 +91,7 @@ export function VoiceTargetDialog({
   // 沒講日期時只找今天以後的（要改／刪的通常是還沒發生的行程）
   const startDate = request?.rangeStart ?? taipeiTodayStr();
   const { data: results = { events: [] as CalEvent[], loose: null }, isLoading } = useQuery({
-    queryKey: ["voice-target", request?.query, startDate, request?.rangeEnd, request?.targetTime, editableIds],
+    queryKey: ["voice-target", request?.query, startDate, request?.rangeEnd, request?.targetTime, request?.weekday, editableIds],
     queryFn: () => findTargets(request!, editableIds, startDate),
     enabled: !!request && (!!request.query.trim() || !!request.rangeStart),
   });
@@ -128,7 +130,7 @@ export function VoiceTargetDialog({
       summaryFromEvents(s === "following" ? picked.inRange : [picked.anchor], selfName),
     );
     startTransition(async () => {
-      const res = await deleteEventAction(picked.anchor.id, s);
+      const res = await deleteEventAction(picked.anchor.id, s, request?.weekday ?? null);
       if (!res.ok) {
         toast.error(res.error);
         return;
@@ -207,6 +209,7 @@ export function VoiceTargetDialog({
         endWall: plan.endWall,
         title: request.changes?.title?.trim() || null,
         location: request.changes?.location?.trim() || null,
+        weekday: request.weekday ?? null,
       });
       if (!res.ok) {
         toast.error(res.error);
@@ -321,7 +324,12 @@ export function VoiceTargetDialog({
                   {(
                     [
                       { v: "one", l: `只有 ${utcToTaipeiWall(picked.anchor.starts_at).slice(5, 10).replace("-", "/")} 這一次` },
-                      { v: "series", l: `${utcToTaipeiWall(picked.anchor.starts_at).slice(5, 10).replace("-", "/")} 起之後全部` },
+                      {
+                        v: "series",
+                        l: `${utcToTaipeiWall(picked.anchor.starts_at).slice(5, 10).replace("-", "/")} 起之後${
+                          request?.weekday != null ? `每個星期${"日一二三四五六"[request.weekday]}` : "全部"
+                        }`,
+                      },
                     ] as const
                   ).map((o) => (
                     <label key={o.v} className="flex items-center gap-2">
@@ -336,7 +344,12 @@ export function VoiceTargetDialog({
             {plan && (
               <div className="rounded-lg border p-3 text-sm">
                 {plan.lines.length === 0 ? (
-                  <p className="text-muted-foreground">沒聽出要改什麼，請按「開表單細改」。</p>
+                  <p className="text-muted-foreground">
+                    {hasChanges(request?.changes)
+                      ? // Elsa 12/3：已經改成 10 點了再講一次，原本寫「沒聽出」讓人以為沒聽懂
+                        `這筆已經是 ${utcToTaipeiWall(picked!.anchor.starts_at).slice(11)}–${utcToTaipeiWall(picked!.anchor.ends_at).slice(11)} 了，不用改。要改別的請按「開表單細改」。`
+                      : "沒聽出要改什麼，請按「開表單細改」。"}
+                  </p>
                 ) : (
                   <>
                     <div className="mb-1.5 text-xs text-muted-foreground">
@@ -401,6 +414,25 @@ export function VoiceTargetDialog({
  * loose：結果是放寬後找到的（畫面要說明「找不到標題…，下面是…」）。
  */
 async function findTargets(
+  req: VoiceTargetRequest,
+  calendarIds: string[],
+  startDate: string,
+): Promise<{ events: CalEvent[]; loose: "time" | "range" | "none" | null }> {
+  const r = await findTargetsAnyDay(req, calendarIds, startDate);
+  if (req.weekday == null) return r;
+  // 「每週五的桌球」：只留星期五（Elsa 12/3：週六的桌球也被列出來）；一筆都沒有就照原本列
+  const wd = r.events.filter(
+    (e) => new Date(`${utcToTaipeiWall(e.starts_at).slice(0, 10)}T12:00:00Z`).getUTCDay() === req.weekday,
+  );
+  return wd.length ? { ...r, events: wd } : r;
+}
+
+/** 有沒有講要改什麼 */
+function hasChanges(c: VoiceTargetRequest["changes"] | undefined): boolean {
+  return !!(c && (c.title || c.date || c.startTime || c.endTime || c.shiftMinutes || c.location));
+}
+
+async function findTargetsAnyDay(
   req: VoiceTargetRequest,
   calendarIds: string[],
   startDate: string,

@@ -216,6 +216,8 @@ export async function POST(req: Request) {
       rangeStart: ymd(result.rangeStart),
       rangeEnd: ymd(result.rangeEnd),
       targetTime: hm(result.targetTime),
+      // 「每週五的桌球」：只找星期五那幾筆（Elsa 12/3：週六的也跑出來）
+      weekday: result.freeWeekday >= 0 && result.freeWeekday <= 6 ? result.freeWeekday : null,
       scope: result.scope,
       changes:
         result.intent === "modify" && c
