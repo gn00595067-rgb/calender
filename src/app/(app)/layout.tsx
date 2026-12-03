@@ -38,6 +38,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     { count: freebusyIn },
     { count: freebusyOut },
     { data: staffLinks },
+    { count: bookerIn },
   ] = await Promise.all([
     ensureBootstrap(user),
     // 老師帳號（人物管理建立的）只用來寫回饋：一律進老師頁（0021 未套用時查詢失敗，照常進行事曆）
@@ -59,6 +60,12 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       .eq("calendars.owner_id", user.id),
     // 員工帳號（0031 前查詢失敗 → 不是）
     supabase.rpc("my_staff_links"),
+    // 用車預約（0042）：公司財務人員預約司機
+    supabase
+      .from("calendar_shares")
+      .select("id", { count: "exact", head: true })
+      .eq("member_id", user.id)
+      .eq("role", "booker"),
   ]);
   if (teacherLinks && teacherLinks.length > 0) redirect("/teach");
   if (driverLinks && driverLinks.length > 0) redirect("/drive");
@@ -77,6 +84,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     canPropose: (freebusyIn ?? 0) > 0,
     reviewsProposals: (freebusyOut ?? 0) > 0,
     isStaff: (staffLinks?.length ?? 0) > 0,
+    canBook: (bookerIn ?? 0) > 0,
   };
 
   return (

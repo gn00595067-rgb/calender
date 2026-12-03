@@ -90,7 +90,8 @@ export const DEFAULT_CALENDARS: {
 
 /** 分享角色 */
 /** freebusy＝只看空檔：看不到行程內容，只能看忙碌時段並提議行程給擁有者審核（0030） */
-export type ShareRole = "editor" | "contributor" | "viewer" | "scheduler" | "freebusy";
+/** booker＝用車預約：只能預約司機接送自己，只看得到自己預約的（0042） */
+export type ShareRole = "editor" | "contributor" | "viewer" | "scheduler" | "freebusy" | "booker";
 
 export const SHARE_ROLES: { value: ShareRole; label: string; hint: string }[] = [
   { value: "editor", label: "編輯者", hint: "可新增／編輯行程、查看財務金額、填寫回饋" },
@@ -106,6 +107,11 @@ export const SHARE_ROLES: { value: ShareRole; label: string; hint: string }[] = 
     label: "只看空檔",
     hint: "看不到行程內容，只看得到哪些時間忙；可以提議行程，要你審核後才成立",
   },
+  {
+    value: "booker",
+    label: "用車預約",
+    hint: "只能預約司機接送自己，只看得到自己預約的；跟司機其他趟次衝突會提醒（看不到是誰）",
+  },
 ];
 
 export const SHARE_ROLE_LABEL: Record<ShareRole, string> = {
@@ -114,6 +120,7 @@ export const SHARE_ROLE_LABEL: Record<ShareRole, string> = {
   viewer: "檢視者",
   scheduler: "老師",
   freebusy: "只看空檔",
+  booker: "用車預約",
 };
 
 /** 有效角色（含擁有者），用於前端能力判斷 */

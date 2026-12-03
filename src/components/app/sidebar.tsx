@@ -10,6 +10,7 @@ import {
   SETTINGS_NAV,
   PROPOSE_NAV,
   PROPOSALS_NAV,
+  BOOK_DRIVER_NAV,
   MY_WORK_NAV,
   WEEKLY_FREE_NAV,
   TUTOR_MAIN_HREFS,
@@ -34,19 +35,31 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   // 家庭老師：沒有自己的分類、被分享的全是「老師」身分 → 只列用得到的頁
   const tutorOnly =
     calendars.length > 0 && calendars.every((c) => !c.isOwned && c.effectiveRole === "scheduler");
-  const main = onlyPropose
-    ? [PROPOSE_NAV, WEEKLY_FREE_NAV, ...(me.isStaff ? [MY_WORK_NAV] : [])]
+  // 只有「用車預約」身分（公司財務人員）：選單只留預約用車
+  const onlyBook = me.canBook && !me.canPropose && calendars.length === 0;
+  const main = onlyBook
+    ? [BOOK_DRIVER_NAV, ...(me.isStaff ? [MY_WORK_NAV] : [])]
+    : onlyPropose
+    ? [PROPOSE_NAV, WEEKLY_FREE_NAV, ...(me.canBook ? [BOOK_DRIVER_NAV] : []), ...(me.isStaff ? [MY_WORK_NAV] : [])]
     : [
         ...(me.isStaff ? [MY_WORK_NAV] : []),
         ...(me.canPropose ? [PROPOSE_NAV] : []),
+        ...(me.canBook ? [BOOK_DRIVER_NAV] : []),
         MAIN_NAV[0],
         ...(me.reviewsProposals ? [PROPOSALS_NAV] : []),
         ...MAIN_NAV.slice(1),
       ]
-        .filter((n) => !tutorOnly || n === MY_WORK_NAV || n === PROPOSE_NAV || TUTOR_MAIN_HREFS.has(n.href))
+        .filter(
+          (n) =>
+            !tutorOnly ||
+            n === MY_WORK_NAV ||
+            n === PROPOSE_NAV ||
+            n === BOOK_DRIVER_NAV ||
+            TUTOR_MAIN_HREFS.has(n.href),
+        )
         // 家庭老師打開家教填報只看得到週課表，選單直接叫週課表
         .map((n) => (tutorOnly && n.href === "/tutoring" ? { ...n, label: "週課表（預排）" } : n));
-  const settings = onlyPropose
+  const settings = onlyPropose || onlyBook
     ? SETTINGS_NAV.filter((n) => n.href === "/settings/notifications")
     : tutorOnly
       ? SETTINGS_NAV.filter((n) => TUTOR_SETTINGS_HREFS.has(n.href))
@@ -144,8 +157,8 @@ function CalendarToggle({
 export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { ownedCalendars, sharedCalendars, isVisible, toggleVisible, setAllVisible, me, calendars } =
     useAppData();
-  // 只看空檔的秘書沒有分類可切換，不顯示「我的分類」
-  const onlyPropose = me.canPropose && calendars.length === 0;
+  // 只看空檔的秘書、用車預約的人沒有分類可切換，不顯示「我的分類」
+  const onlyPropose = (me.canPropose || me.canBook) && calendars.length === 0;
 
   return (
     <div className="flex h-full flex-col gap-6 overflow-y-auto p-4">

@@ -25,7 +25,8 @@ export async function getAccessibleCalendars(
       .select("calendar_id, role")
       .eq("member_id", userId)
       // 只看空檔的分類不放進行事曆畫面（讀不到內容），只在「幫排行程」頁用（0030）
-      .neq("role", "freebusy"),
+      // 用車預約（0042）也一樣：讀不到內容，只在「預約用車」頁用
+      .not("role", "in", "(freebusy,booker)"),
   ]);
 
   const owned: AccessibleCalendar[] = (ownedRes.data ?? []).map((c) => ({

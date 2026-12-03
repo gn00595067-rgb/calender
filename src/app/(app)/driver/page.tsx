@@ -54,7 +54,7 @@ function monthEndStr(ds: string): string {
  * 一鍵複製貼到 LINE，或列印／存 PDF 給司機。
  */
 export default function DriverSchedulePage() {
-  const { calendars } = useAppData();
+  const { calendars, me } = useAppData();
   const today = taipeiTodayStr();
   const [preset, setPreset] = useState<Preset>("7");
   const [customStart, setCustomStart] = useState(today);
@@ -62,6 +62,8 @@ export default function DriverSchedulePage() {
   // 不想讓司機知道行程內容（如看醫生）時可關掉
   // 預設不給事由（Elsa 11/19：司機只需要點到點與時間）
   const [showTitle, setShowTitle] = useState(false);
+  // 只看自己登錄的（Elsa 12/3：Phoenix 要看她排了哪些需要司機的小孩行程）
+  const [onlyMine, setOnlyMine] = useState(false);
 
   const { start, end } = useMemo(() => {
     if (preset === "7") return { start: today, end: addDaysStr(today, 6) };
@@ -88,7 +90,7 @@ export default function DriverSchedulePage() {
   const startIso = taipeiDateStartUtcISO(start);
   const endIso = taipeiDateEndExclusiveUtcISO(end);
   const legs = events
-    .filter((e) => e.driver)
+    .filter((e) => e.driver && (!onlyMine || e.creator_id === me.id))
     .flatMap(driverLegs)
     // 只列上車時間落在區間內的趟次（跨區間行程的另一趟不重複列）
     .filter((l) => l.at >= startIso && l.at < endIso);
@@ -190,6 +192,10 @@ export default function DriverSchedulePage() {
           <Checkbox checked={showTitle} onCheckedChange={(c) => setShowTitle(!!c)} />
           顯示行程名稱
           <span className="text-xs text-muted-foreground">（不想讓司機知道內容時可關掉）</span>
+        </label>
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={onlyMine} onCheckedChange={(c) => setOnlyMine(!!c)} />
+          只看我登錄的
         </label>
       </div>
 

@@ -59,6 +59,8 @@ export const PROPOSE_NAV: NavItem = { href: "/propose", label: "幫排行程", i
 export const WEEKLY_FREE_NAV: NavItem = { href: "/weekly-free", label: "逐週查空檔", icon: CalendarSearch };
 /** 員工（家庭老師）：自己的工作紀錄與週報（0031） */
 export const MY_WORK_NAV: NavItem = { href: "/my-work", label: "我的工作", icon: Briefcase };
+/** 用車預約的人：預約司機接送自己（0042） */
+export const BOOK_DRIVER_NAV: NavItem = { href: "/book-driver", label: "預約用車", icon: Car };
 /** 擁有者：審核別人提議的行程（0030） */
 export const PROPOSALS_NAV: NavItem = { href: "/proposals", label: "待審核", icon: Inbox };
 
@@ -78,6 +80,8 @@ export const TUTOR_MAIN_HREFS = new Set([
   "/lesson-hours",
   "/classrooms",
   "/tutoring",
+  // Elsa 12/3：Phoenix 要看她排了哪些需要司機的小孩行程
+  "/driver",
 ]);
 export const TUTOR_SETTINGS_HREFS = new Set(["/settings/notifications", "/settings/habits"]);
 

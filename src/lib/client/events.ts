@@ -87,6 +87,8 @@ type EventRowLite = {
   driver_pickup_location?: string | null;
   driver_dropoff_location?: string | null;
   driver_note?: string | null;
+  // 0042 乘客姓名
+  driver_passenger?: string | null;
   // 0027 車程估算與出門提醒
   travel_minutes?: number | null;
   travel_origin?: string | null;

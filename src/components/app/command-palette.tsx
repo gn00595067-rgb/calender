@@ -63,8 +63,11 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
   const value = useMemo<CommandPaletteValue>(() => ({ open: () => setOpen(true) }), []);
 
   // 家庭老師只列用得到的頁（同側欄）
-  const cals = useAppDataOptional()?.calendars ?? [];
+  const appData = useAppDataOptional();
+  const cals = appData?.calendars ?? [];
   const tutorOnly = cals.length > 0 && cals.every((c) => !c.isOwned && c.effectiveRole === "scheduler");
+  // 只有用車預約／只看空檔身分（沒有看得到內容的分類）：選單頁都用不到
+  const noCalendars = !!appData && cals.length === 0;
   const go = (href: string) => {
     setOpen(false);
     router.push(href);
@@ -109,7 +112,7 @@ export function CommandPaletteProvider({ children }: { children: React.ReactNode
             </>
           )}
           <CommandGroup heading="前往">
-            {MAIN_NAV.filter((n) => !tutorOnly || TUTOR_MAIN_HREFS.has(n.href)).map((item) => (
+            {MAIN_NAV.filter((n) => !noCalendars && (!tutorOnly || TUTOR_MAIN_HREFS.has(n.href))).map((item) => (
               <CommandItem key={item.href} value={item.label} onSelect={() => go(item.href)}>
                 <item.icon className="size-4" />
                 {item.label}

@@ -112,6 +112,8 @@ export interface Database {
           driver_note?: string | null;
           // 0019 回程下車地點、修改紀錄（套 migration 前查不到，故標為可選）
           driver_dropoff_location?: string | null;
+          // 0042 乘客姓名（沒有主角時，如公司財務人員）
+          driver_passenger?: string | null;
           edited_at?: string | null;
           edited_by?: string | null;
         };
@@ -151,6 +153,8 @@ export interface Database {
           driver_note?: string | null;
           // 0019 回程下車地點、修改紀錄（套 migration 前查不到，故標為可選）
           driver_dropoff_location?: string | null;
+          // 0042 乘客姓名（沒有主角時，如公司財務人員）
+          driver_passenger?: string | null;
           edited_at?: string | null;
           edited_by?: string | null;
         };
@@ -190,6 +194,8 @@ export interface Database {
           driver_note?: string | null;
           // 0019 回程下車地點、修改紀錄（套 migration 前查不到，故標為可選）
           driver_dropoff_location?: string | null;
+          // 0042 乘客姓名（沒有主角時，如公司財務人員）
+          driver_passenger?: string | null;
           edited_at?: string | null;
           edited_by?: string | null;
         };
@@ -1112,7 +1118,7 @@ export interface Database {
           calendar_id: string;
           invited_email: string;
           member_id: string | null;
-          role: "editor" | "contributor" | "viewer" | "scheduler" | "freebusy";
+          role: "editor" | "contributor" | "viewer" | "scheduler" | "freebusy" | "booker";
           created_at: string;
         };
         Insert: {
@@ -1120,7 +1126,7 @@ export interface Database {
           calendar_id: string;
           invited_email: string;
           member_id?: string | null;
-          role: "editor" | "contributor" | "viewer" | "scheduler" | "freebusy";
+          role: "editor" | "contributor" | "viewer" | "scheduler" | "freebusy" | "booker";
           created_at?: string;
         };
         Update: {
@@ -1128,7 +1134,7 @@ export interface Database {
           calendar_id?: string;
           invited_email?: string;
           member_id?: string | null;
-          role?: "editor" | "contributor" | "viewer" | "scheduler" | "freebusy";
+          role?: "editor" | "contributor" | "viewer" | "scheduler" | "freebusy" | "booker";
           created_at?: string;
         };
         Relationships: [];
@@ -1190,6 +1196,18 @@ export interface Database {
           owner_id: string;
           owner_name: string;
           monthly_salary: number | null;
+        }[];
+      };
+      driver_busy: {
+        Args: { p_from: string; p_to: string };
+        Returns: {
+          id: string;
+          starts_at: string;
+          ends_at: string;
+          all_day: boolean;
+          driver_trip: "to" | "from" | "round" | null;
+          driver_pickup_minutes: number | null;
+          is_mine: boolean;
         }[];
       };
       busy_blocks: {

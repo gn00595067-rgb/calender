@@ -16,6 +16,8 @@ export interface Me {
   displayName: string;
   /** 被分享了「只看空檔」的分類：可以幫人排行程（0030） */
   canPropose?: boolean;
+  /** 被分享了「用車預約」的分類：可以預約司機接送自己（0042） */
+  canBook?: boolean;
   /** 自己有分類分享成「只看空檔」：會收到提議、要審核（0030） */
   reviewsProposals?: boolean;
   /** 連到人物的員工帳號（家庭老師）：可記工作紀錄、寫週報（0031） */

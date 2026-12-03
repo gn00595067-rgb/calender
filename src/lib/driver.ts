@@ -26,6 +26,8 @@ export interface DriverInfo {
   /** 回程送到哪；空＝家（Peggy 回饋：從公司出發、回程要回家，不是回公司） */
   dropoffLocation: string | null;
   note: string | null;
+  /** 乘客姓名（沒有主角時用，如公司財務人員預約；0042 前為 null） */
+  passenger?: string | null;
 }
 
 /** 行程原始列 → 司機資訊（沒勾需要司機、或 0009 前的庫為 null） */
@@ -36,6 +38,7 @@ export function driverFromRow(row: {
   driver_pickup_location?: string | null;
   driver_dropoff_location?: string | null;
   driver_note?: string | null;
+  driver_passenger?: string | null;
 }): DriverInfo | null {
   if (!row.needs_driver) return null;
   const trip = row.driver_trip ?? "round";
@@ -47,6 +50,7 @@ export function driverFromRow(row: {
     dropoffLocation:
       row.driver_dropoff_location ?? (trip === "from" ? row.driver_pickup_location ?? null : null),
     note: row.driver_note ?? null,
+    passenger: row.driver_passenger ?? null,
   };
 }
 
@@ -84,7 +88,9 @@ export function driverLegs(e: DriverEventLike): DriverLeg[] {
   const dest = e.location?.trim() || "（地點未填）";
   const base = {
     eventId: e.id,
-    passengers: e.subjectNames.length ? e.subjectNames.join("、") : "本人",
+    passengers: e.subjectNames.length
+      ? e.subjectNames.join("、")
+      : e.driver.passenger?.trim() || "本人",
     title: e.title,
     note: e.driver.note,
     allDay: e.all_day,
