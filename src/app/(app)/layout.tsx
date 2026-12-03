@@ -92,7 +92,8 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       <AppChrome me={me} calendars={calendars}>
         {children}
       </AppChrome>
-      <ReminderNotifier />
+      {/* 只有用車預約身分（公司財務人員）：沒有自己的提醒可收，不顯示「開啟提醒通知」 */}
+      {!(me.canBook && !me.canPropose && calendars.length === 0) && <ReminderNotifier />}
     </>
   );
 }

@@ -59,7 +59,10 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
         )
         // 家庭老師打開家教填報只看得到週課表，選單直接叫週課表
         .map((n) => (tutorOnly && n.href === "/tutoring" ? { ...n, label: "週課表（預排）" } : n));
-  const settings = onlyPropose || onlyBook
+  // 用車預約的人收不到任何推播（預約的提醒只推給分類擁有者），不列手機通知
+  const settings = onlyBook
+    ? []
+    : onlyPropose
     ? SETTINGS_NAV.filter((n) => n.href === "/settings/notifications")
     : tutorOnly
       ? SETTINGS_NAV.filter((n) => TUTOR_SETTINGS_HREFS.has(n.href))
@@ -101,9 +104,11 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <nav className="space-y-1">
       {render(main)}
-      <div className="px-3 pt-4 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70">
-        設定
-      </div>
+      {settings.length > 0 && (
+        <div className="px-3 pt-4 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70">
+          設定
+        </div>
+      )}
       {render(settings)}
     </nav>
   );

@@ -126,7 +126,7 @@ export default function NotificationsPage() {
       </section>
 
       <section className="space-y-2 text-sm text-muted-foreground">
-        <p>・新增行程預設「10 分鐘前」提醒，可在行程裡改時間或選「不提醒」。</p>
+        <p>・新增行程預設「2 小時前」再加「1 天前」提醒，可在行程裡改時間或選「不提醒」。只提醒你自己和小孩的行程。</p>
         <p>・提醒最多可能晚 1 分鐘左右跳出。</p>
         {support === "ok" && isIOS() && (
           <p>・iPhone 要從主畫面圖示開啟過本網站，通知才會穩定送達。</p>
