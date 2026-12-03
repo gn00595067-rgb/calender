@@ -1171,6 +1171,7 @@ export function EventModal({
                     : null
                 }
                 estimateSignal={travelSignal}
+                calendarId={watch("calendarId")}
                 onEstimated={(m) => {
                   // 有司機：單程車程跟著估算值（進位到 5 分）
                   if (getValues("driverEnabled")) setValue("driverPickupMinutes", Math.ceil(m / 5) * 5);

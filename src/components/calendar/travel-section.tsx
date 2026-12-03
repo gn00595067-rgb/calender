@@ -38,6 +38,7 @@ export function TravelSection({
   fixedOrigin,
   onEstimated,
   estimateSignal = 0,
+  calendarId,
 }: {
   location: string;
   startWall: string;
@@ -49,6 +50,8 @@ export function TravelSection({
   onEstimated?: (minutes: number) => void;
   /** 數字每變一次就估算一次（司機區塊的「用地圖估算」按鈕用） */
   estimateSignal?: number;
+  /** 行程所在分類：用分類主人設定的常用地點（家庭老師也能用家長的「家」） */
+  calendarId?: string;
 }) {
   const qc = useQueryClient();
   const { data: places } = useQuery({
@@ -74,7 +77,7 @@ export function TravelSection({
       const res = await fetch("/api/travel", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ origin, destination: location, startWall }),
+        body: JSON.stringify({ origin, destination: location, startWall, calendarId: calendarId || undefined }),
       }).catch(() => null);
       const body = res ? await res.json().catch(() => ({})) : { error: "連不上伺服器" };
       if (body.needPlace) {
@@ -156,7 +159,7 @@ export function TravelSection({
       {needPlace && (
         <div className="space-y-1.5 rounded-md bg-muted/50 p-2">
           <Label htmlFor="travel-addr" className="text-xs">
-            「{needPlace}」的地址是？存起來之後就不用再填（可到 設定 → 常用地點 修改）
+            「{needPlace}」的地址是？（<b>出發的地方</b>，不是行程地點）存起來之後就不用再填（可到 設定 → 常用地點 修改）
           </Label>
           <div className="flex gap-2">
             <Input
