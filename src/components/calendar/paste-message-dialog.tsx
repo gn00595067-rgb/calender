@@ -1,0 +1,325 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Loader2, MessageSquareText } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { ContactMultiSelect } from "@/components/calendar/contact-multi-select";
+import { useAppData } from "@/components/app/app-data";
+import { can } from "@/lib/permissions";
+import { taipeiNowHuman, taipeiNowWall } from "@/lib/date";
+import { DEFAULT_REMINDER2_MINUTES, DEFAULT_REMINDER_MINUTES } from "@/lib/constants";
+import { createEventAction } from "@/lib/actions/events";
+import { cn } from "@/lib/utils";
+
+interface Main {
+  title: string;
+  date: string;
+  start: string;
+  end: string;
+  location: string;
+  calendarId: string;
+  subjectIds: string[];
+  notes: string;
+}
+interface Prep {
+  key: string;
+  on: boolean;
+  title: string;
+  date: string;
+  time: string;
+  source: string;
+}
+
+const selectCls =
+  "h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+/** 「12/5（五）」 */
+function md(ds: string): string {
+  const d = new Date(`${ds}T12:00:00Z`);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}（${"日一二三四五六"[d.getUTCDay()]}）`;
+}
+
+/** HH:mm 加分鐘（不跨日，最晚 23:59） */
+function addMin(hm: string, n: number): string {
+  const [h, m] = hm.split(":").map(Number);
+  const t = Math.min(23 * 60 + 59, h * 60 + m + n);
+  return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+}
+
+/**
+ * 行事曆「貼上訊息」：秘書／對方傳來的通知 → AI 整理成主行程＋準備事項 → 預覽可改 → 一次存入。
+ * spec：docs/specs/貼上訊息建立行程.md
+ */
+export function PasteMessageDialog() {
+  const { ownedCalendars, sharedCalendars } = useAppData();
+  const editable = useMemo(
+    () => [...ownedCalendars, ...sharedCalendars].filter((c) => can.editEvents(c.effectiveRole)),
+    [ownedCalendars, sharedCalendars],
+  );
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [main, setMain] = useState<Main | null>(null);
+  const [preps, setPreps] = useState<Prep[]>([]);
+
+  if (editable.length === 0) return null;
+
+  const parse = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/events/parse-message", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          text,
+          calendars: editable.map((c) => ({ id: c.id, name: c.name })),
+          nowWall: taipeiNowWall(),
+          nowHuman: taipeiNowHuman(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) return void toast.error(data.error ?? "整理失敗");
+      const m = data.main;
+      setMain({ ...m, notes: (m.notes as string[]).map((n) => `・${n}`).join("\n") });
+      setPreps(
+        (data.preps as Omit<Prep, "key" | "on">[]).map((p, i) => ({ ...p, key: String(i), on: true })),
+      );
+    } catch {
+      toast.error("整理失敗，請檢查網路後再試");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const reset = () => {
+    setMain(null);
+    setPreps([]);
+  };
+
+  const mainErr = !main
+    ? null
+    : !main.title.trim()
+      ? "請填標題"
+      : !main.date
+        ? "請填日期"
+        : main.start && main.end && main.end <= main.start
+          ? "結束要比開始晚"
+          : null;
+  const chosen = preps.filter((p) => p.on);
+  const prepErr = chosen.some((p) => !p.title.trim() || !p.date);
+
+  const save = async () => {
+    if (!main || mainErr) return;
+    setSaving(true);
+    const allDay = !main.start;
+    const label = `${md(main.date).replace(/（.）/, "")} ${main.title.trim()}`;
+    const common = {
+      calendarId: main.calendarId,
+      isImportant: false,
+      recurrence: "none" as const,
+      subjectIds: main.subjectIds,
+      participantIds: [],
+      suffixSubjects: true,
+      tagNames: [],
+    };
+    const failed: string[] = [];
+    const r = await createEventAction({
+      ...common,
+      title: main.title.trim(),
+      description: [main.notes.trim(), `— 原始訊息 —\n${text.trim()}`].filter(Boolean).join("\n\n").slice(0, 2000),
+      location: main.location.trim() || null,
+      allDay,
+      startWall: `${main.date}T${allDay ? "00:00" : main.start}`,
+      endWall: `${main.date}T${allDay ? "23:59" : main.end || addMin(main.start, 60)}`,
+      reminderMinutes: allDay ? null : DEFAULT_REMINDER_MINUTES,
+      reminder2Minutes: allDay ? null : DEFAULT_REMINDER2_MINUTES,
+    });
+    if (!r.ok) failed.push(`${main.title}：${r.error}`);
+    for (const p of chosen) {
+      const t = p.time || "09:00";
+      const pr = await createEventAction({
+        ...common,
+        title: `準備：${p.title.trim()}（${label}）`.slice(0, 120),
+        description: p.source ? `原文：${p.source}` : null,
+        location: null,
+        allDay: false,
+        startWall: `${p.date}T${t}`,
+        endWall: `${p.date}T${addMin(t, 15)}`,
+        // 當天提前 30 分鐘＋前一天各提醒一次
+        reminderMinutes: 30,
+        reminder2Minutes: 1440,
+      });
+      if (!pr.ok) failed.push(`${p.title}：${pr.error}`);
+    }
+    setSaving(false);
+    await qc.invalidateQueries({ queryKey: ["events"] });
+    const total = 1 + chosen.length;
+    if (failed.length) {
+      toast.error(`存好 ${total - failed.length} 筆，${failed.length} 筆沒存到`, {
+        description: failed.join("\n"),
+      });
+      return;
+    }
+    toast.success(`已存入 ${total} 筆（主行程＋${chosen.length} 個準備事項）`);
+    setOpen(false);
+    setText("");
+    reset();
+  };
+
+  return (
+    <>
+      <Button variant="outline" className="touch:h-11 touch:px-4" onClick={() => setOpen(true)}>
+        <MessageSquareText className="size-4" />
+        貼上訊息
+      </Button>
+      <Dialog open={open} onOpenChange={(o) => !saving && setOpen(o)}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>貼上訊息建立行程</DialogTitle>
+            <DialogDescription>
+              把秘書或對方傳來的通知（約診、活動、開會注意事項）整段貼上，系統會整理出主行程和要提前準備的事。
+            </DialogDescription>
+          </DialogHeader>
+
+          {!main ? (
+            <div className="space-y-3">
+              <Textarea
+                rows={10}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder={"例：已預約好 12/20(六) 10:00-12:00 體驗課\n以下要注意\n(1) 12/15 前要繳交報名表\n(2) 上課前一晚請先看影片…"}
+              />
+              <DialogFooter>
+                <Button onClick={parse} disabled={loading || !text.trim()}>
+                  {loading && <Loader2 className="size-4 animate-spin" />}
+                  {loading ? "整理中…（約 10 秒）" : "整理"}
+                </Button>
+              </DialogFooter>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <section className="space-y-2 rounded-xl border bg-card p-3 text-sm">
+                <div className="text-xs font-semibold text-muted-foreground">主行程</div>
+                <div className="space-y-1">
+                  <Label className="text-xs">標題</Label>
+                  <Input value={main.title} onChange={(e) => setMain({ ...main, title: e.target.value })} />
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="space-y-1">
+                    <Label className="text-xs">日期</Label>
+                    <Input type="date" value={main.date} onChange={(e) => setMain({ ...main, date: e.target.value })} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">開始（空白＝整日）</Label>
+                    <Input type="time" value={main.start} onChange={(e) => setMain({ ...main, start: e.target.value })} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">結束</Label>
+                    <Input type="time" value={main.end} disabled={!main.start} onChange={(e) => setMain({ ...main, end: e.target.value })} />
+                  </div>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label className="text-xs">地點</Label>
+                    <Input value={main.location} placeholder="沒寫可以先空著" onChange={(e) => setMain({ ...main, location: e.target.value })} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">分類</Label>
+                    <select className={selectCls} value={main.calendarId} onChange={(e) => setMain({ ...main, calendarId: e.target.value })}>
+                      {editable.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">誰的行程（主角）</Label>
+                  <ContactMultiSelect
+                    value={main.subjectIds}
+                    onChange={(ids) => setMain({ ...main, subjectIds: ids })}
+                    placeholder="沒選＝本人"
+                    preferFamily
+                    usageRole="subject"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">注意事項（存在行程說明裡，原始訊息也會附在後面）</Label>
+                  <Textarea rows={6} value={main.notes} onChange={(e) => setMain({ ...main, notes: e.target.value })} />
+                </div>
+                {mainErr && <p className="text-xs text-destructive">{mainErr}</p>}
+              </section>
+
+              <section className="space-y-2">
+                <div className="text-xs font-semibold text-muted-foreground">
+                  準備事項（各建一筆，當天提前 30 分鐘＋前一天提醒；不需要的取消勾選）
+                </div>
+                {preps.length === 0 && (
+                  <p className="text-sm text-muted-foreground">訊息裡沒有要提前做的事。</p>
+                )}
+                {preps.map((p) => (
+                  <div key={p.key} className={cn("space-y-2 rounded-xl border bg-card p-3 text-sm", !p.on && "opacity-50")}>
+                    <label className="flex items-start gap-2">
+                      <Checkbox
+                        className="mt-0.5"
+                        checked={p.on}
+                        onCheckedChange={(c) => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, on: !!c } : x)))}
+                      />
+                      <Input
+                        value={p.title}
+                        onChange={(e) => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, title: e.target.value } : x)))}
+                      />
+                    </label>
+                    <div className="grid grid-cols-2 gap-2 pl-6">
+                      <Input
+                        type="date"
+                        value={p.date}
+                        onChange={(e) => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, date: e.target.value } : x)))}
+                      />
+                      <Input
+                        type="time"
+                        value={p.time}
+                        onChange={(e) => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, time: e.target.value } : x)))}
+                      />
+                    </div>
+                    <p className="pl-6 text-xs text-muted-foreground">
+                      {p.date && md(p.date)} {p.time || "09:00"}
+                      {p.source && `・原文：${p.source}`}
+                    </p>
+                  </div>
+                ))}
+              </section>
+
+              <DialogFooter className="gap-2">
+                <Button variant="outline" onClick={reset} disabled={saving}>
+                  重貼
+                </Button>
+                <Button onClick={save} disabled={saving || !!mainErr || prepErr}>
+                  {saving && <Loader2 className="size-4 animate-spin" />}
+                  全部存入（{1 + chosen.length} 筆）
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

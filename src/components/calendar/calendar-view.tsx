@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PasteMessageDialog } from "./paste-message-dialog";
 import { isSelfEvent } from "@/lib/event-owner";
 import { useSearchParams } from "next/navigation";
 import { addDays, addWeeks, format } from "date-fns";
@@ -276,13 +277,17 @@ export function CalendarView() {
         title="行事曆"
         actions={
           canCreate ? (
-            <Button
-              className="touch:h-11 touch:px-5"
-              onClick={() => openCreate(format(zoned(new Date()), "yyyy-MM-dd"))}
-            >
-              <Plus className="size-4" />
-              新增行程
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                className="touch:h-11 touch:px-5"
+                onClick={() => openCreate(format(zoned(new Date()), "yyyy-MM-dd"))}
+              >
+                <Plus className="size-4" />
+                新增行程
+              </Button>
+              {/* Peggy 12/3：秘書傳來的約診通知（含注意事項、準備日期）整段貼上 */}
+              <PasteMessageDialog />
+            </div>
           ) : undefined
         }
       />
