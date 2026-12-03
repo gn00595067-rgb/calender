@@ -1,6 +1,7 @@
 "use client";
 
 import { Suspense, useState } from "react";
+import { isSelfEvent } from "@/lib/event-owner";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarSearch } from "lucide-react";
@@ -118,10 +119,7 @@ function WeeklyFree() {
       : (evQ.data ?? [])
           .filter((e) => !e.proposal)
           .filter(
-            (e) =>
-              who === "all" ||
-              e.subjectNames.length === 0 ||
-              (selfName != null && e.subjectNames.includes(selfName)),
+            (e) => who === "all" || isSelfEvent(e, selfName),
           )
           .map((e) => ({ starts_at: e.starts_at, ends_at: e.ends_at, all_day: e.all_day, driver: e.driver, ev: e }));
     return dates.map((d) => {

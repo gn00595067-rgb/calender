@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { isSelfEvent } from "@/lib/event-owner";
 import { useSearchParams } from "next/navigation";
 import { addDays, addWeeks, format } from "date-fns";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
@@ -158,7 +159,7 @@ export function CalendarView() {
       return {
         name: "本人",
         match: (e) =>
-          e.subjectNames.length === 0 || (!!selfName && e.subjectNames.includes(selfName)),
+          isSelfEvent(e, selfName),
       };
     }
     // 主角（誰的行程）：小孩／本人
@@ -188,7 +189,7 @@ export function CalendarView() {
       primary: {
         name: "本人",
         match: (e: CalEvent) =>
-          e.subjectNames.length === 0 || (!!selfName && e.subjectNames.includes(selfName)),
+          isSelfEvent(e, selfName),
       },
       members: familyContacts
         .filter((c) => c.name !== selfName)

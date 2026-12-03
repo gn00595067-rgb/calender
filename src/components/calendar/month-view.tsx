@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState } from "react";
+import { isSelfEvent } from "@/lib/event-owner";
 import { format, isSameMonth, isToday } from "date-fns";
 import { CalendarRange, Plus } from "lucide-react";
 import { zoned } from "@/lib/calendar-utils";
@@ -180,8 +181,7 @@ export function MonthView({
   const routines = gapProfiles?.routines;
   const selfName = gapProfiles?.selfName ?? null;
   /** 未指定主角、或主角是本人（老闆）的行程＝本人的 */
-  const isSelfEvent = (e: CalEvent) =>
-    e.subjectNames.length === 0 || (!!selfName && e.subjectNames.includes(selfName));
+  const isSelf = (e: CalEvent) => isSelfEvent(e, selfName);
   /** 「全部／家庭」視角下，這個人這天要不要列空檔（主動聚焦單一對象時不受限） */
   const showGapsFor = (name: string, ds: string) => {
     if (!gapProfiles?.hasGapMode) return true; // 0015 前：沿用舊行為
@@ -201,7 +201,7 @@ export function MonthView({
   const freeLinesFor = (allDayEvents: CalEvent[], ds: string, minGap: number): FreeLine[] => {
     // 待審核的提議（虛線）不算忙碌
     const dayEvents = allDayEvents.filter((e) => !e.proposal);
-    const self = { label: "本人", match: isSelfEvent };
+    const self = { label: "本人", match: isSelf };
     const asGroup = (g: GapFilter) => ({ label: g.name, match: g.match });
     // 家人群組：本人已合併，其餘依各自的「月曆空檔」設定決定要不要列
     const memberOk = (name: string) => name !== selfName && showGapsFor(name, ds);
@@ -210,7 +210,7 @@ export function MonthView({
       groups = [asGroup(gapFilter)];
     } else if (familyFocus) {
       groups = [
-        { label: "本人", match: isSelfEvent },
+        { label: "本人", match: isSelf },
         ...familyFocus.members.filter((m) => memberOk(m.name)).map(asGroup),
       ];
     } else {
@@ -489,7 +489,7 @@ export function MonthView({
                 singleDay.length <= 3
                   ? singleDay
                   : singleDay
-                      .map((e, idx) => ({ e, idx, pri: isSelfEvent(e) || e.is_important ? 0 : 1 }))
+                      .map((e, idx) => ({ e, idx, pri: isSelf(e) || e.is_important ? 0 : 1 }))
                       .sort((x, y) => x.pri - y.pri || x.idx - y.idx)
                       .slice(0, 3)
                       .sort((x, y) => x.idx - y.idx)
