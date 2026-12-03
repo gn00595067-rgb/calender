@@ -66,16 +66,50 @@ async function dueFor(
       travel: e.travel_minutes == null ? null : Number(e.travel_minutes),
     }))
     .filter((e) => now.getTime() >= new Date(e.starts_at).getTime() - e.minutes * 60_000);
-  if (slot === SLOTS[0]) return rows;
+  // 不是擁有者自己或小孩的行程（外佣、秘書、豪哥單獨的）不提醒，直接標記不再查
+  const skip = await notForOwner(sb, rows.map((e) => e.id));
+  if (skip.size) {
+    await sb.from("events").update({ [sentCol]: now.toISOString() }).in("id", [...skip]);
+  }
+  const mine = rows.filter((e) => !skip.has(e.id));
+  if (slot === SLOTS[0]) return mine;
   // 再提醒一次／該出門了：時間早就過了（例如晚上的行程下午才建，「1 天前」已過）→ 不補送，直接標記，
   // 避免跟第一個提醒重複
-  const stale = rows.filter(
+  const stale = mine.filter(
     (e) => now.getTime() - (new Date(e.starts_at).getTime() - e.minutes * 60_000) > 60 * 60_000,
   );
   if (stale.length) {
     await sb.from("events").update({ [sentCol]: now.toISOString() }).in("id", stale.map((e) => e.id));
   }
-  return rows.filter((e) => !stale.includes(e));
+  return mine.filter((e) => !stale.includes(e));
+}
+
+/**
+ * 不推給擁有者的行程：有主角、但主角裡沒有本人（is_self）也沒有小孩（is_student）。
+ * Peggy 12/3：一直提醒阿姨打掃、司機接雅雲，自己的行程反而被淹沒。沒選主角＝本人，照推。
+ */
+async function notForOwner(sb: SupabaseClient, ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { data, error } = await sb
+    .from("event_contacts")
+    .select("event_id, contacts(is_self, is_student)")
+    .eq("role", "subject")
+    .in("event_id", ids);
+  // 查不到（欄位未套用等）寧可照推，不要漏掉提醒
+  if (error) {
+    console.error("[cron/reminders] subjects", error.message);
+    return new Set();
+  }
+  const hasSubject = new Set<string>();
+  const wanted = new Set<string>();
+  for (const r of (data ?? []) as unknown as {
+    event_id: string;
+    contacts: { is_self: boolean | null; is_student: boolean | null } | null;
+  }[]) {
+    hasSubject.add(r.event_id);
+    if (r.contacts?.is_self || r.contacts?.is_student) wanted.add(r.event_id);
+  }
+  return new Set([...hasSubject].filter((id) => !wanted.has(id)));
 }
 
 /** 距離開始多久：「35 分鐘後」「約 2 小時後」「明天」 */
