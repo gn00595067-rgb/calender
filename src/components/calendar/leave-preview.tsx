@@ -100,13 +100,22 @@ export function LeavePreview({
 
   const save = async () => {
     setSaving(true);
+    try {
+      await doSave();
+    } catch (e) {
+      toast.error(`存檔失敗：${e instanceof Error ? e.message : "請稍後再試"}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const doSave = async () => {
     const failed: string[] = [];
     let leaveCalId: string | null = null;
     const needLeaveCal = chosenL.length > 0 || chosenO.some((o) => o.calendarId === LEAVE_CAL);
     if (needLeaveCal) {
       const r = await ensureLeaveCalendarAction();
       if (!r.ok) {
-        setSaving(false);
         return void toast.error(`建立「${LEAVE_CALENDAR_NAME}」分類失敗：${r.error}`);
       }
       leaveCalId = r.data.id;
@@ -170,7 +179,6 @@ export function LeavePreview({
           });
       if (!r.ok) failed.push(`${o.title}：${r.error}`);
     }
-    setSaving(false);
     await qc.invalidateQueries({ queryKey: ["events"] });
     const total = chosenL.length + chosenO.length;
     if (failed.length) {

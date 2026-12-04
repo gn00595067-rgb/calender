@@ -135,19 +135,23 @@ export async function ensureLeaveCalendarAction(): Promise<ActionResult<{ id: st
       .from("calendars")
       .select("id", { count: "exact", head: true })
       .eq("owner_id", user.id);
-    const { data, error } = await supabase
-      .from("calendars")
-      .insert({
-        owner_id: user.id,
-        name: LEAVE_CALENDAR_NAME,
-        kind: "other",
-        // 灰紫：跟小孩、本人的分類顏色區隔開
-        color: "#7C3AED",
-        position: count ?? 0,
-      })
-      .select("id")
-      .single();
+    // 不能 insert(...).select()：新列的讀取權限檢查（has_calendar_access）在同一個指令裡看不到它，會被 RLS 擋下
+    const { error } = await supabase.from("calendars").insert({
+      owner_id: user.id,
+      name: LEAVE_CALENDAR_NAME,
+      kind: "other",
+      // 紫色：跟小孩、本人的分類顏色區隔開
+      color: "#7C3AED",
+      position: count ?? 0,
+    });
     if (error) return fail(error.message);
+    const { data, error: e2 } = await supabase
+      .from("calendars")
+      .select("id")
+      .eq("owner_id", user.id)
+      .eq("name", LEAVE_CALENDAR_NAME)
+      .single();
+    if (e2 || !data) return fail(e2?.message ?? "分類建好了但找不到，請重新整理再試");
     revalidateAll();
     return { ok: true, data: { id: data.id, created: true } };
   } catch (e) {
