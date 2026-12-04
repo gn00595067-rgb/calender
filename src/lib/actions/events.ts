@@ -530,7 +530,7 @@ export async function createEventAction(
 }
 
 /**
- * 一次新增好幾筆（貼上訊息、請假補班、接送清單）：同一個請求裡依序建，最後只重新整理一次頁面。
+ * 一次新增好幾筆（貼上訊息、請假補班）：同一個請求裡同時建，最後只重新整理一次頁面。
  * 原本一筆一筆送，每送一筆整頁就重算一次，秘書 12/4 回報存入要等約 1 分鐘。
  * 回傳每一筆的結果（順序同輸入），失敗的帶錯誤訊息，其他照存。
  */
@@ -540,15 +540,23 @@ export async function createEventsAction(
   if (!Array.isArray(inputs) || inputs.length === 0 || inputs.length > 50) return fail("參數有誤");
   try {
     const { supabase, user } = await getAuthed();
-    const results: ({ ok: true; warning?: string } | { ok: false; error: string })[] = [];
-    for (const input of inputs) {
-      try {
-        const r = await createOne(supabase, user.id, input);
-        results.push("error" in r ? { ok: false, error: fail(r.error).error } : { ok: true, warning: r.warning });
-      } catch (e) {
-        results.push({ ok: false, error: e instanceof Error ? e.message : "操作失敗" });
-      }
-    }
+    // 先把這批要用的標籤一次建好，下面同時建行程時才不會搶著建同一個標籤（重複鍵）
+    const tagNames = inputs.flatMap((i) => {
+      const t = (i as { tagNames?: unknown }).tagNames;
+      return Array.isArray(t) ? t.filter((x): x is string => typeof x === "string") : [];
+    });
+    if (tagNames.length) await resolveTagIds(supabase, user.id, tagNames);
+    // 各筆互不相依，同時建（依序建每筆約 0.8 秒）
+    const results = await Promise.all(
+      inputs.map(async (input): Promise<{ ok: true; warning?: string } | { ok: false; error: string }> => {
+        try {
+          const r = await createOne(supabase, user.id, input);
+          return "error" in r ? { ok: false, error: fail(r.error).error } : { ok: true, warning: r.warning };
+        } catch (e) {
+          return { ok: false, error: e instanceof Error ? e.message : "操作失敗" };
+        }
+      }),
+    );
     revalidatePath("/", "layout");
     return { ok: true, data: { results } };
   } catch (e) {
