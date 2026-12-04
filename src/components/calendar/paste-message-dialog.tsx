@@ -39,6 +39,8 @@ interface Main {
 interface Prep {
   key: string;
   on: boolean;
+  /** 有排時間（訊息有寫時間，或使用者按了「＋加時間」）；沒有＝那天的整日事項 */
+  showTime: boolean;
   title: string;
   date: string;
   time: string;
@@ -122,7 +124,12 @@ export function PasteMessageDialog() {
       const m = data.main;
       setMain({ ...m, notes: (m.notes as string[]).map((n) => `・${n}`).join("\n") });
       setPreps(
-        (data.preps as Omit<Prep, "key" | "on">[]).map((p, i) => ({ ...p, key: String(i), on: true })),
+        (data.preps as Omit<Prep, "key" | "on" | "showTime">[]).map((p, i) => ({
+          ...p,
+          key: String(i),
+          on: true,
+          showTime: !!p.time,
+        })),
       );
     } catch {
       toast.error("整理失敗，請檢查網路後再試");
@@ -176,18 +183,19 @@ export function PasteMessageDialog() {
         reminder2Minutes: allDay ? null : DEFAULT_REMINDER2_MINUTES,
       },
       ...chosen.map((p) => {
-        const t = p.time || "09:00";
+        const t = p.showTime && p.time ? p.time : null;
         return {
           ...common,
           title: `準備：${p.title.trim()}（${label}）`.slice(0, 120),
           description: p.source ? `原文：${p.source}` : null,
           location: null,
-          allDay: false,
-          startWall: `${p.date}T${t}`,
-          endWall: `${p.date}T${addMin(t, 15)}`,
-          // 當天提前 30 分鐘＋前一天各提醒一次
-          reminderMinutes: 30,
-          reminder2Minutes: 1440,
+          // 準備事項不是行程，沒寫時間就不占時段（秘書 12/4：每個都畫在 09:00）
+          allDay: !t,
+          startWall: `${p.date}T${t ?? "00:00"}`,
+          endWall: `${p.date}T${t ? addMin(t, 15) : "23:59"}`,
+          // 有時間：30 分鐘前＋1 天前；整日：前一天晚上 8 點（整日從 00:00 算，4 小時前）
+          reminderMinutes: t ? 30 : 240,
+          reminder2Minutes: t ? 1440 : null,
         };
       }),
     ];
@@ -304,15 +312,15 @@ export function PasteMessageDialog() {
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   <div className="col-span-2 space-y-1 sm:col-span-1">
                     <Label className="text-xs">日期</Label>
-                    <Input type="date" value={main.date} onChange={(e) => setMain({ ...main, date: e.target.value })} />
+                    <Input type="date" className="min-w-0" value={main.date} onChange={(e) => setMain({ ...main, date: e.target.value })} />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">開始（空白＝整日）</Label>
-                    <Input type="time" value={main.start} onChange={(e) => setMain({ ...main, start: e.target.value })} />
+                    <Input type="time" className="min-w-0" value={main.start} onChange={(e) => setMain({ ...main, start: e.target.value })} />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">結束</Label>
-                    <Input type="time" value={main.end} disabled={!main.start} onChange={(e) => setMain({ ...main, end: e.target.value })} />
+                    <Input type="time" className="min-w-0" value={main.end} disabled={!main.start} onChange={(e) => setMain({ ...main, end: e.target.value })} />
                   </div>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
@@ -350,7 +358,7 @@ export function PasteMessageDialog() {
 
               <section className="space-y-2">
                 <div className="text-xs font-semibold text-muted-foreground">
-                  準備事項（各建一筆，當天提前 30 分鐘＋前一天提醒；不需要的取消勾選）
+                  準備事項（各建一筆，不占時段，前一天晚上 8 點提醒；不需要的取消勾選）
                 </div>
                 {preps.length === 0 && (
                   <p className="text-sm text-muted-foreground">訊息裡沒有要提前做的事。</p>
@@ -368,20 +376,44 @@ export function PasteMessageDialog() {
                         onChange={(e) => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, title: e.target.value } : x)))}
                       />
                     </label>
-                    <div className="grid grid-cols-2 gap-2 pl-6">
+                    {/* min-w-0：iPhone 的日期欄比較寬，不加會把旁邊的欄位擠出卡片 */}
+                    <div className="grid grid-cols-2 items-center gap-2 pl-6">
                       <Input
                         type="date"
+                        className="min-w-0"
                         value={p.date}
                         onChange={(e) => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, date: e.target.value } : x)))}
                       />
-                      <Input
-                        type="time"
-                        value={p.time}
-                        onChange={(e) => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, time: e.target.value } : x)))}
-                      />
+                      {p.showTime ? (
+                        <div className="flex min-w-0 items-center gap-1">
+                          <Input
+                            type="time"
+                            className="min-w-0"
+                            value={p.time || "09:00"}
+                            onChange={(e) => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, time: e.target.value } : x)))}
+                          />
+                          <button
+                            type="button"
+                            className="shrink-0 px-1 text-xs text-muted-foreground underline"
+                            onClick={() => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, showTime: false } : x)))}
+                          >
+                            不排時間
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="h-9 rounded-md border border-dashed px-2 text-left text-xs text-muted-foreground hover:bg-accent"
+                          onClick={() =>
+                            setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, showTime: true, time: x.time || "09:00" } : x)))
+                          }
+                        >
+                          ＋加時間（目前整天）
+                        </button>
+                      )}
                     </div>
                     <p className="pl-6 text-xs text-muted-foreground">
-                      {p.date && md(p.date)} {p.time || "09:00"}
+                      {p.date && md(p.date)} {p.showTime ? p.time || "09:00" : "整天"}
                       {p.source && `・原文：${p.source}`}
                     </p>
                   </div>

@@ -237,6 +237,8 @@ export const REMINDER_OPTIONS: { value: number | null; label: string }[] = [
   { value: 30, label: "30 分鐘前" },
   { value: 60, label: "1 小時前" },
   { value: 120, label: "2 小時前" },
+  // 整日行程從 00:00 算：4 小時前＝前一天晚上 8 點（貼上訊息的準備事項用）
+  { value: 240, label: "4 小時前（整日＝前一晚 8 點）" },
   { value: 1440, label: "1 天前" },
 ];
 

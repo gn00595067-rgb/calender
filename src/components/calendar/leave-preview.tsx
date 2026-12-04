@@ -220,8 +220,8 @@ export function LeavePreview({
               <Input value={l.reason} placeholder="原因（選填）" onChange={(e) => upL(l.key, { reason: e.target.value })} />
             </label>
             <div className="grid grid-cols-2 gap-2 pl-6">
-              <Input type="date" value={l.from} onChange={(e) => upL(l.key, { from: e.target.value })} />
-              <Input type="date" value={l.to} onChange={(e) => upL(l.key, { to: e.target.value })} />
+              <Input type="date" className="min-w-0" value={l.from} onChange={(e) => upL(l.key, { from: e.target.value })} />
+              <Input type="date" className="min-w-0" value={l.to} onChange={(e) => upL(l.key, { to: e.target.value })} />
             </div>
             <p className="pl-6 text-xs text-muted-foreground">
               {l.from && l.to && `${span(l.from, l.to)}　`}
@@ -250,17 +250,17 @@ export function LeavePreview({
             {o.on && (
               <div className="space-y-2 pl-6">
                 <div className="grid grid-cols-2 gap-2">
-                  <Input type="date" value={o.from} onChange={(e) => upO(o.key, { from: e.target.value })} />
-                  <Input type="date" value={o.to} onChange={(e) => upO(o.key, { to: e.target.value })} />
+                  <Input type="date" className="min-w-0" value={o.from} onChange={(e) => upO(o.key, { from: e.target.value })} />
+                  <Input type="date" className="min-w-0" value={o.to} onChange={(e) => upO(o.key, { to: e.target.value })} />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1">
                     <Label className="text-xs">每天幾點（空白＝整天）</Label>
-                    <Input type="time" value={o.start} onChange={(e) => upO(o.key, { start: e.target.value })} />
+                    <Input type="time" className="min-w-0" value={o.start} onChange={(e) => upO(o.key, { start: e.target.value })} />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">到幾點</Label>
-                    <Input type="time" value={o.end} disabled={!o.start} onChange={(e) => upO(o.key, { end: e.target.value })} />
+                    <Input type="time" className="min-w-0" value={o.end} disabled={!o.start} onChange={(e) => upO(o.key, { end: e.target.value })} />
                   </div>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
