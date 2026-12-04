@@ -2,6 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { EventModal } from "@/components/calendar/event-modal";
+import { EventDetailDialog } from "@/components/calendar/event-detail-dialog";
+import { can } from "@/lib/permissions";
+import type { CalEvent } from "@/lib/client/events";
 import { toast } from "sonner";
 import { Car, Copy, Printer } from "lucide-react";
 import { PageHeader } from "@/components/app/page-header";
@@ -54,7 +58,10 @@ function monthEndStr(ds: string): string {
  * 一鍵複製貼到 LINE，或列印／存 PDF 給司機。
  */
 export default function DriverSchedulePage() {
-  const { calendars, me } = useAppData();
+  const { calendars, me, calendarById } = useAppData();
+  // 點一趟直接改那筆行程（Elsa 12/4：不用再切到行事曆找）；沒權限改的只看詳情
+  const [editing, setEditing] = useState<CalEvent | null>(null);
+  const [detail, setDetail] = useState<CalEvent | null>(null);
   const today = taipeiTodayStr();
   const [preset, setPreset] = useState<Preset>("7");
   const [customStart, setCustomStart] = useState(today);
@@ -76,7 +83,7 @@ export default function DriverSchedulePage() {
 
   // 全部可存取分類（不受行事曆顯示篩選影響，避免藏起來的分類漏交代）
   const ids = useMemo(() => calendars.map((c) => c.id).sort(), [calendars]);
-  const { data: events = [], isLoading } = useQuery({
+  const { data: events = [], isLoading, refetch } = useQuery({
     queryKey: ["driver-schedule", start, end, ids],
     enabled: ids.length > 0,
     queryFn: () =>
@@ -210,15 +217,28 @@ export default function DriverSchedulePage() {
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            {rangeLabel}，共 {legs.length} 趟
+            {rangeLabel}，共 {legs.length} 趟　<span className="text-xs">點一趟可以直接修改</span>
           </p>
           {groups.map((g) => (
             <section key={g.day}>
               <h2 className="mb-1.5 text-sm font-semibold">{g.label}</h2>
               <ul className="divide-y rounded-xl border bg-card">
                 {g.legs.map((l) => (
-                  <li key={`${l.eventId}-${l.kind}`} className="px-3 py-2 text-sm">
-                    {legLine(l, showTitle)}
+                  <li key={`${l.eventId}-${l.kind}`}>
+                    <button
+                      type="button"
+                      title="點一下修改這筆行程"
+                      onClick={() => {
+                        const ev = events.find((e) => e.id === l.eventId);
+                        if (!ev) return;
+                        const role = calendarById.get(ev.calendar_id)?.effectiveRole ?? "viewer";
+                        if (can.editEvent(role)) setEditing(ev);
+                        else setDetail(ev);
+                      }}
+                      className="w-full px-3 py-2 text-left text-sm transition hover:bg-accent touch:py-3"
+                    >
+                      {legLine(l, showTitle)}
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -226,6 +246,24 @@ export default function DriverSchedulePage() {
           ))}
         </div>
       )}
+
+      <EventModal
+        open={!!editing}
+        onOpenChange={(o) => !o && setEditing(null)}
+        mode="edit"
+        event={editing ?? undefined}
+        onSaved={() => refetch()}
+      />
+      <EventDetailDialog
+        open={!!detail}
+        onOpenChange={(o) => !o && setDetail(null)}
+        event={detail}
+        onEdit={() => {
+          setEditing(detail);
+          setDetail(null);
+        }}
+        onChanged={() => refetch()}
+      />
     </div>
   );
 }
