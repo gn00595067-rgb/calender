@@ -385,21 +385,12 @@ export function PasteMessageDialog() {
                         onChange={(e) => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, date: e.target.value } : x)))}
                       />
                       {p.showTime ? (
-                        <div className="flex min-w-0 items-center gap-1">
-                          <Input
-                            type="time"
-                            className="min-w-0"
-                            value={p.time || "09:00"}
-                            onChange={(e) => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, time: e.target.value } : x)))}
-                          />
-                          <button
-                            type="button"
-                            className="shrink-0 px-1 text-xs text-muted-foreground underline"
-                            onClick={() => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, showTime: false } : x)))}
-                          >
-                            不排時間
-                          </button>
-                        </div>
+                        <Input
+                          type="time"
+                          className="min-w-0"
+                          value={p.time || "09:00"}
+                          onChange={(e) => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, time: e.target.value } : x)))}
+                        />
                       ) : (
                         <button
                           type="button"
@@ -414,6 +405,15 @@ export function PasteMessageDialog() {
                     </div>
                     <p className="pl-6 text-xs text-muted-foreground">
                       {p.date && md(p.date)} {p.showTime ? p.time || "09:00" : "整天"}
+                      {p.showTime && (
+                        <button
+                          type="button"
+                          className="ml-1 underline"
+                          onClick={() => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, showTime: false } : x)))}
+                        >
+                          改成不排時間
+                        </button>
+                      )}
                       {p.source && `・原文：${p.source}`}
                     </p>
                   </div>
