@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import Anthropic from "@anthropic-ai/sdk";
+import { parseFast } from "@/lib/ai-fast";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
@@ -55,11 +55,9 @@ export async function POST(req: Request) {
   const holidays = await holidayReference(Number(body.nowWall.slice(0, 4)));
   let out: z.infer<typeof leaveOutputSchema>;
   try {
-    const message = await new Anthropic().beta.messages.parse({
+    const message = await parseFast<z.infer<typeof leaveOutputSchema>>({
       model: MODEL,
       max_tokens: 8000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
       output_config: { effort: "low", format: betaZodOutputFormat(leaveOutputSchema) },
       system: buildLeaveSystemPrompt({ contacts }),
       messages: [

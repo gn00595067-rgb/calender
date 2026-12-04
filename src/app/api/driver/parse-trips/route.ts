@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import Anthropic from "@anthropic-ai/sdk";
+import { parseFast } from "@/lib/ai-fast";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
@@ -110,14 +110,11 @@ export async function POST(req: Request) {
     };
   });
 
-  const client = new Anthropic();
   let out: z.infer<typeof tripsOutputSchema>;
   try {
-    const message = await client.beta.messages.parse({
+    const message = await parseFast<z.infer<typeof tripsOutputSchema>>({
       model: MODEL,
       max_tokens: 8000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
       output_config: { effort: "low", format: betaZodOutputFormat(tripsOutputSchema) },
       system: buildTripsSystemPrompt({ calendars: body.calendars, contacts }),
       messages: [

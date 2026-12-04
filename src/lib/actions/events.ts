@@ -481,43 +481,76 @@ async function insertOccurrences(
   return { warning: warning ?? travelWarning ?? finWarning };
 }
 
+/** 建一筆（含重複），不重新整理頁面；單筆與批次新增共用 */
+async function createOne(
+  supabase: Supa,
+  userId: string,
+  input: unknown,
+): Promise<{ error: string } | { groupId: string | null; warning?: string }> {
+  const parsed = baseEventSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "輸入有誤" };
+  const d = parsed.data;
+  if (toUtc(d.endWall) < toUtc(d.startWall)) return { error: "結束時間不可早於開始時間" };
+
+  const title = await titleWithSubjects(supabase, d.title, d.subjectIds, d.suffixSubjects);
+  // 決定所有 occurrence 的起始日（保底至少起始日這一筆）
+  const dates = occurrenceDates({
+    startDate: d.startWall.slice(0, 10),
+    recurrence: d.recurrence,
+    until: d.recurrenceUntil,
+    weekdays: d.weekdays,
+    dates: d.dates,
+  });
+  const groupId = d.recurrence === "none" || dates.length < 2 ? null : crypto.randomUUID();
+  const r = await insertOccurrences(supabase, userId, d, {
+    title,
+    dates,
+    startTime: d.startWall.slice(11),
+    durationMs: new Date(toUtc(d.endWall)).getTime() - new Date(toUtc(d.startWall)).getTime(),
+    groupId,
+    // 指定日期：資料庫的規則只允許 daily/weekly/…，留空但共用群組（可整批改／刪）
+    rule: d.recurrence === "none" || d.recurrence === "dates" ? null : d.recurrence,
+  });
+  if (r.error) return { error: r.error };
+  return { groupId, warning: r.warning };
+}
+
 export async function createEventAction(
   input: unknown,
 ): Promise<ActionResult<{ groupId: string | null; warning?: string }>> {
-  const parsed = baseEventSchema.safeParse(input);
-  if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "輸入有誤");
-  const d = parsed.data;
-
-  if (toUtc(d.endWall) < toUtc(d.startWall)) return fail("結束時間不可早於開始時間");
-
   try {
     const { supabase, user } = await getAuthed();
-    const title = await titleWithSubjects(supabase, d.title, d.subjectIds, d.suffixSubjects);
-
-    // 決定所有 occurrence 的起始日（保底至少起始日這一筆）
-    const dates = occurrenceDates({
-      startDate: d.startWall.slice(0, 10),
-      recurrence: d.recurrence,
-      until: d.recurrenceUntil,
-      weekdays: d.weekdays,
-      dates: d.dates,
-    });
-    const groupId =
-      d.recurrence === "none" || dates.length < 2 ? null : crypto.randomUUID();
-
-    const r = await insertOccurrences(supabase, user.id, d, {
-      title,
-      dates,
-      startTime: d.startWall.slice(11),
-      durationMs: new Date(toUtc(d.endWall)).getTime() - new Date(toUtc(d.startWall)).getTime(),
-      groupId,
-      // 指定日期：資料庫的規則只允許 daily/weekly/…，留空但共用群組（可整批改／刪）
-      rule: d.recurrence === "none" || d.recurrence === "dates" ? null : d.recurrence,
-    });
-    if (r.error) return fail(r.error);
-
+    const r = await createOne(supabase, user.id, input);
+    if ("error" in r) return fail(r.error);
     revalidatePath("/", "layout");
-    return { ok: true, data: { groupId, warning: r.warning } };
+    return { ok: true, data: r };
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "操作失敗");
+  }
+}
+
+/**
+ * 一次新增好幾筆（貼上訊息、請假補班、接送清單）：同一個請求裡依序建，最後只重新整理一次頁面。
+ * 原本一筆一筆送，每送一筆整頁就重算一次，秘書 12/4 回報存入要等約 1 分鐘。
+ * 回傳每一筆的結果（順序同輸入），失敗的帶錯誤訊息，其他照存。
+ */
+export async function createEventsAction(
+  inputs: unknown[],
+): Promise<ActionResult<{ results: ({ ok: true; warning?: string } | { ok: false; error: string })[] }>> {
+  if (!Array.isArray(inputs) || inputs.length === 0 || inputs.length > 50) return fail("參數有誤");
+  try {
+    const { supabase, user } = await getAuthed();
+    const results: ({ ok: true; warning?: string } | { ok: false; error: string })[] = [];
+    for (const input of inputs) {
+      try {
+        const r = await createOne(supabase, user.id, input);
+        results.push("error" in r ? { ok: false, error: fail(r.error).error } : { ok: true, warning: r.warning });
+      } catch (e) {
+        results.push({ ok: false, error: e instanceof Error ? e.message : "操作失敗" });
+      }
+    }
+    revalidatePath("/", "layout");
+    return { ok: true, data: { results } };
   } catch (e) {
     return fail(e instanceof Error ? e.message : "操作失敗");
   }

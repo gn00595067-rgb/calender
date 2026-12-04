@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DialogFooter } from "@/components/ui/dialog";
 import { ContactMultiSelect } from "@/components/calendar/contact-multi-select";
-import { createEventAction } from "@/lib/actions/events";
+import { createEventsAction } from "@/lib/actions/events";
 import { ensureLeaveCalendarAction } from "@/lib/actions/calendars";
 import { LEAVE_CALENDAR_NAME, LEAVE_TAG, MAKEUP_TAG } from "@/lib/leave-import";
 import { cn } from "@/lib/utils";
@@ -129,8 +129,10 @@ export function LeavePreview({
       location: null,
       suffixSubjects: true,
     };
+    const inputs: unknown[] = [];
+    const labels: string[] = [];
     for (const l of chosenL) {
-      const r = await createEventAction({
+      inputs.push({
         ...base,
         calendarId: leaveCalId!,
         title: `請假｜${who}${l.reason ? `（${l.reason}）` : ""}`.slice(0, 120),
@@ -143,7 +145,7 @@ export function LeavePreview({
         participantIds,
         tagNames: [LEAVE_TAG],
       });
-      if (!r.ok) failed.push(`請假 ${span(l.from, l.to)}：${r.error}`);
+      labels.push(`請假 ${span(l.from, l.to)}`);
     }
     for (const o of chosenO) {
       const calendarId = o.calendarId === LEAVE_CAL ? leaveCalId! : o.calendarId;
@@ -160,25 +162,33 @@ export function LeavePreview({
         reminderMinutes: o.start ? 120 : null,
       };
       const days = daysBetween(o.from, o.to);
-      const r = o.start
-        ? // 有時段：區間內每天一筆（同一系列，可整批改／刪）
-          await createEventAction({
-            ...common,
-            allDay: false,
-            startWall: `${o.from}T${o.start}`,
-            endWall: `${o.from}T${o.end || o.start}`,
-            recurrence: days.length > 1 ? "dates" : "none",
-            dates: days.slice(1),
-          })
-        : await createEventAction({
-            ...common,
-            allDay: true,
-            startWall: `${o.from}T00:00`,
-            endWall: `${o.to}T23:59`,
-            recurrence: "none",
-          });
-      if (!r.ok) failed.push(`${o.title}：${r.error}`);
+      inputs.push(
+        o.start
+          ? // 有時段：區間內每天一筆（同一系列，可整批改／刪）
+            {
+              ...common,
+              allDay: false,
+              startWall: `${o.from}T${o.start}`,
+              endWall: `${o.from}T${o.end || o.start}`,
+              recurrence: days.length > 1 ? "dates" : "none",
+              dates: days.slice(1),
+            }
+          : {
+              ...common,
+              allDay: true,
+              startWall: `${o.from}T00:00`,
+              endWall: `${o.to}T23:59`,
+              recurrence: "none",
+            },
+      );
+      labels.push(o.title);
     }
+    // 一次送出（原本一筆一筆送，每筆都重算整頁）
+    const res = await createEventsAction(inputs);
+    if (!res.ok) return void toast.error(`存入失敗：${res.error}`);
+    res.data.results.forEach((r, i) => {
+      if (!r.ok) failed.push(`${labels[i]}：${r.error}`);
+    });
     await qc.invalidateQueries({ queryKey: ["events"] });
     const total = chosenL.length + chosenO.length;
     if (failed.length) {

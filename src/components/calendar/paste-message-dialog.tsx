@@ -22,7 +22,7 @@ import { useAppData } from "@/components/app/app-data";
 import { can } from "@/lib/permissions";
 import { taipeiNowHuman, taipeiNowWall } from "@/lib/date";
 import { DEFAULT_REMINDER2_MINUTES, DEFAULT_REMINDER_MINUTES } from "@/lib/constants";
-import { createEventAction } from "@/lib/actions/events";
+import { createEventsAction } from "@/lib/actions/events";
 import { cn } from "@/lib/utils";
 import { LeavePreview, type LeaveParsed } from "./leave-preview";
 
@@ -163,40 +163,48 @@ export function PasteMessageDialog() {
       suffixSubjects: true,
       tagNames: [],
     };
-    const failed: string[] = [];
-    const r = await createEventAction({
-      ...common,
-      title: main.title.trim(),
-      description: [main.notes.trim(), `— 原始訊息 —\n${text.trim()}`].filter(Boolean).join("\n\n").slice(0, 2000),
-      location: main.location.trim() || null,
-      allDay,
-      startWall: `${main.date}T${allDay ? "00:00" : main.start}`,
-      endWall: `${main.date}T${allDay ? "23:59" : main.end || addMin(main.start, 60)}`,
-      reminderMinutes: allDay ? null : DEFAULT_REMINDER_MINUTES,
-      reminder2Minutes: allDay ? null : DEFAULT_REMINDER2_MINUTES,
-    });
-    if (!r.ok) failed.push(`${main.title}：${r.error}`);
-    for (const p of chosen) {
-      const t = p.time || "09:00";
-      const pr = await createEventAction({
+    const inputs = [
+      {
         ...common,
-        title: `準備：${p.title.trim()}（${label}）`.slice(0, 120),
-        description: p.source ? `原文：${p.source}` : null,
-        location: null,
-        allDay: false,
-        startWall: `${p.date}T${t}`,
-        endWall: `${p.date}T${addMin(t, 15)}`,
-        // 當天提前 30 分鐘＋前一天各提醒一次
-        reminderMinutes: 30,
-        reminder2Minutes: 1440,
-      });
-      if (!pr.ok) failed.push(`${p.title}：${pr.error}`);
-    }
+        title: main.title.trim(),
+        description: [main.notes.trim(), `— 原始訊息 —\n${text.trim()}`].filter(Boolean).join("\n\n").slice(0, 2000),
+        location: main.location.trim() || null,
+        allDay,
+        startWall: `${main.date}T${allDay ? "00:00" : main.start}`,
+        endWall: `${main.date}T${allDay ? "23:59" : main.end || addMin(main.start, 60)}`,
+        reminderMinutes: allDay ? null : DEFAULT_REMINDER_MINUTES,
+        reminder2Minutes: allDay ? null : DEFAULT_REMINDER2_MINUTES,
+      },
+      ...chosen.map((p) => {
+        const t = p.time || "09:00";
+        return {
+          ...common,
+          title: `準備：${p.title.trim()}（${label}）`.slice(0, 120),
+          description: p.source ? `原文：${p.source}` : null,
+          location: null,
+          allDay: false,
+          startWall: `${p.date}T${t}`,
+          endWall: `${p.date}T${addMin(t, 15)}`,
+          // 當天提前 30 分鐘＋前一天各提醒一次
+          reminderMinutes: 30,
+          reminder2Minutes: 1440,
+        };
+      }),
+    ];
+    const labels = [main.title, ...chosen.map((p) => p.title)];
+    // 一次送出（原本一筆一筆送，每筆都重算整頁，秘書 12/4：要等約 1 分鐘）
+    const res = await createEventsAction(inputs).catch((e: unknown) => ({
+      ok: false as const,
+      error: e instanceof Error ? e.message : "連線失敗",
+    }));
+    const failed = res.ok
+      ? res.data.results.flatMap((r, i) => (r.ok ? [] : [`${labels[i]}：${r.error}`]))
+      : [`全部沒存到：${res.error}`];
     setSaving(false);
     await qc.invalidateQueries({ queryKey: ["events"] });
     const total = 1 + chosen.length;
     if (failed.length) {
-      toast.error(`存好 ${total - failed.length} 筆，${failed.length} 筆沒存到`, {
+      toast.error(res.ok ? `存好 ${total - failed.length} 筆，${failed.length} 筆沒存到` : "存入失敗", {
         description: failed.join("\n"),
       });
       return;
