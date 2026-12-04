@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getAuthed, fail, type ActionResult } from "./helpers";
+import { LEAVE_CALENDAR_NAME } from "@/lib/leave-import";
 
 const hexColor = z.string().regex(/^#[0-9A-Fa-f]{6}$/, { error: "顏色格式需為 #RRGGBB" });
 const kind = z.enum(["self", "child", "work", "private", "other"]);
@@ -111,6 +112,44 @@ export async function moveCalendarAction(
     ]);
     revalidateAll();
     return { ok: true, data: undefined };
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "操作失敗");
+  }
+}
+
+/**
+ * 「人員請假／補班」分類：有就回傳，沒有就建一個（第一次貼請假訊息時）。
+ * spec：docs/specs/請假補班-貼上訊息.md
+ */
+export async function ensureLeaveCalendarAction(): Promise<ActionResult<{ id: string; created: boolean }>> {
+  try {
+    const { supabase, user } = await getAuthed();
+    const { data: found } = await supabase
+      .from("calendars")
+      .select("id")
+      .eq("owner_id", user.id)
+      .eq("name", LEAVE_CALENDAR_NAME)
+      .maybeSingle();
+    if (found) return { ok: true, data: { id: found.id, created: false } };
+    const { count } = await supabase
+      .from("calendars")
+      .select("id", { count: "exact", head: true })
+      .eq("owner_id", user.id);
+    const { data, error } = await supabase
+      .from("calendars")
+      .insert({
+        owner_id: user.id,
+        name: LEAVE_CALENDAR_NAME,
+        kind: "other",
+        // 灰紫：跟小孩、本人的分類顏色區隔開
+        color: "#7C3AED",
+        position: count ?? 0,
+      })
+      .select("id")
+      .single();
+    if (error) return fail(error.message);
+    revalidateAll();
+    return { ok: true, data: { id: data.id, created: true } };
   } catch (e) {
     return fail(e instanceof Error ? e.message : "操作失敗");
   }

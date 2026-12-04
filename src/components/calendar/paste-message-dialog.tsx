@@ -24,6 +24,7 @@ import { taipeiNowHuman, taipeiNowWall } from "@/lib/date";
 import { DEFAULT_REMINDER2_MINUTES, DEFAULT_REMINDER_MINUTES } from "@/lib/constants";
 import { createEventAction } from "@/lib/actions/events";
 import { cn } from "@/lib/utils";
+import { LeavePreview, type LeaveParsed } from "./leave-preview";
 
 interface Main {
   title: string;
@@ -77,11 +78,34 @@ export function PasteMessageDialog() {
   const [saving, setSaving] = useState(false);
   const [main, setMain] = useState<Main | null>(null);
   const [preps, setPreps] = useState<Prep[]>([]);
+  // 請假・補班模式（Peggy 12/4）：只有自己有分類的人（行事曆主人）才有
+  const [mode, setMode] = useState<"event" | "leave">("event");
+  const [leave, setLeave] = useState<LeaveParsed | null>(null);
+  const canLeave = ownedCalendars.length > 0;
 
   if (editable.length === 0) return null;
 
   const parse = async () => {
     setLoading(true);
+    if (mode === "leave") {
+      try {
+        const res = await fetch("/api/events/parse-leave", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ text, nowWall: taipeiNowWall(), nowHuman: taipeiNowHuman() }),
+        });
+        const data = await res.json();
+        if (!res.ok) return void toast.error(data.error ?? "整理失敗");
+        if (!data.leaves.length && !data.options.length)
+          return void toast.error("訊息裡沒看到請假日期或補班選項");
+        setLeave(data);
+      } catch {
+        toast.error("整理失敗，請檢查網路後再試");
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     try {
       const res = await fetch("/api/events/parse-message", {
         method: "POST",
@@ -110,6 +134,7 @@ export function PasteMessageDialog() {
   const reset = () => {
     setMain(null);
     setPreps([]);
+    setLeave(null);
   };
 
   const mainErr = !main
@@ -197,13 +222,60 @@ export function PasteMessageDialog() {
             </DialogDescription>
           </DialogHeader>
 
-          {!main ? (
+          {leave ? (
+            <LeavePreview
+              data={leave}
+              text={text}
+              calendars={editable.map((c) => ({ id: c.id, name: c.name }))}
+              onReset={reset}
+              saving={saving}
+              setSaving={setSaving}
+              onDone={() => {
+                setOpen(false);
+                setText("");
+                reset();
+              }}
+            />
+          ) : !main ? (
             <div className="space-y-3">
+              {canLeave && (
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="訊息種類">
+                  {(
+                    [
+                      { v: "event", l: "一般通知（約診、活動、開會）" },
+                      { v: "leave", l: "人員請假・補班" },
+                    ] as const
+                  ).map((o) => (
+                    <button
+                      key={o.v}
+                      type="button"
+                      role="radio"
+                      aria-checked={mode === o.v}
+                      onClick={() => setMode(o.v)}
+                      className={cn(
+                        "rounded-full border px-3 py-1 text-sm transition touch:py-2",
+                        mode === o.v ? "border-primary bg-primary text-primary-foreground" : "hover:bg-accent",
+                      )}
+                    >
+                      {o.l}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {mode === "leave" && (
+                <p className="text-xs text-muted-foreground">
+                  貼上老師或司機的請假訊息：系統標出哪幾天請假，並列出補班／可安排的選項讓妳挑。
+                </p>
+              )}
               <Textarea
                 rows={10}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                placeholder={"例：已預約好 12/20(六) 10:00-12:00 體驗課\n以下要注意\n(1) 12/15 前要繳交報名表\n(2) 上課前一晚請先看影片…"}
+                placeholder={
+                  mode === "leave"
+                    ? "例：老師 1/27-2/3 需請假（家族旅遊）\n1/24-1/26 可以全天到家補課\n1/24-1/28 15-17 可安排英文閱讀…"
+                    : "例：已預約好 12/20(六) 10:00-12:00 體驗課\n以下要注意\n(1) 12/15 前要繳交報名表\n(2) 上課前一晚請先看影片…"
+                }
               />
               <DialogFooter>
                 <Button onClick={parse} disabled={loading || !text.trim()}>
