@@ -8,7 +8,8 @@ import { EventDetailDialog } from "@/components/calendar/event-detail-dialog";
 import { can } from "@/lib/permissions";
 import type { CalEvent } from "@/lib/client/events";
 import { toast } from "sonner";
-import { Car, Copy, Printer, Send } from "lucide-react";
+import { Car, Copy, Printer, Share2 } from "lucide-react";
+import { useCoarsePointer } from "@/lib/client/use-coarse-pointer";
 import { PageHeader } from "@/components/app/page-header";
 import { EmptyState, ListSkeleton } from "@/components/app/states";
 import { Button } from "@/components/ui/button";
@@ -87,6 +88,9 @@ function DriverSchedule() {
   const [hideDest, setHideDest] = useState(true);
   // 推播「這趟可以傳給司機了」點進來：網址帶 ?leg=，那一趟標出來並捲過去
   const focusLeg = useSearchParams().get("leg");
+  // 手機開分享選單、電腦複製；按鈕字照實寫，不要讓人以為按了就直接送到司機（12/7 回饋）
+  const touch = useCoarsePointer();
+  const canShare = touch && typeof navigator !== "undefined" && !!navigator.share;
 
   const { start, end } = useMemo(() => {
     if (preset === "7") return { start: today, end: addDaysStr(today, 6) };
@@ -137,7 +141,7 @@ function DriverSchedule() {
   const forward = async (l: DriverLeg) => {
     const t = legForwardText(l);
     try {
-      if (navigator.share && window.matchMedia("(pointer: coarse)").matches) {
+      if (canShare) {
         await navigator.share({ text: t });
         return;
       }
@@ -147,7 +151,7 @@ function DriverSchedule() {
     }
     try {
       await navigator.clipboard.writeText(t);
-      toast.success("已複製，可直接貼到 LINE 給司機", { description: t });
+      toast.success("已複製，還沒送出：請到 LINE 貼給司機", { description: t });
     } catch {
       toast.error("複製失敗，請手動選取文字", { description: t });
     }
@@ -253,12 +257,17 @@ function DriverSchedule() {
         if (!l) return null;
         return (
           <div className="mb-4 space-y-2 rounded-xl border-2 border-primary bg-primary/5 p-3">
-            <p className="text-xs text-muted-foreground">這一趟要傳給司機的內容：</p>
+            <p className="text-xs text-muted-foreground">這一趟要給司機的內容：</p>
             <p className="text-base font-medium">{legForwardText(l)}</p>
             <Button className="w-full" onClick={() => forward(l)}>
-              <Send className="size-4" />
-              傳給司機（LINE）
+              {canShare ? <Share2 className="size-4" /> : <Copy className="size-4" />}
+              {canShare ? "分享…（選 LINE、選司機）" : "複製這段文字"}
             </Button>
+            <p className="text-xs text-muted-foreground">
+              {canShare
+                ? "按了會跳出分享選單，要自己選 LINE 和司機、再按送出；系統不會直接傳給司機。"
+                : "按了只會複製，不會送出；請到 LINE 貼給司機。"}
+            </p>
           </div>
         );
       })()}
@@ -274,7 +283,7 @@ function DriverSchedule() {
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            {rangeLabel}，共 {legs.length} 趟　<span className="text-xs">點一趟可以直接修改；「傳這趟」只給接人時間與地點，目的地上車再講（機場、高鐵、司機自己的事例外）；電腦上按是複製，再貼到 LINE</span>
+            {rangeLabel}，共 {legs.length} 趟　<span className="text-xs">點一趟可以直接修改；右邊「{canShare ? "分享" : "複製"}」是給司機的一句話：只有接人時間與地點，目的地上車再講（機場、高鐵、司機自己的事例外）；不會自動送出</span>
           </p>
           {groups.map((g) => (
             <section key={g.day}>
@@ -308,11 +317,11 @@ function DriverSchedule() {
                     <button
                       type="button"
                       onClick={() => forward(l)}
-                      title={`複製這一趟給司機（手機會開 LINE 分享）：${legForwardText(l)}`}
+                      title={`${canShare ? "分享" : "複製"}這一趟：${legForwardText(l)}`}
                       className="flex shrink-0 items-center gap-1 border-l px-3 text-xs text-primary transition hover:bg-accent"
                     >
-                      <Send className="size-4" />
-                      傳這趟
+                      {canShare ? <Share2 className="size-4" /> : <Copy className="size-4" />}
+                      {canShare ? "分享" : "複製"}
                     </button>
                   </li>
                 ))}

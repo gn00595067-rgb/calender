@@ -2158,7 +2158,7 @@ function PlanAmountHint({
 /**
  * 司機接送預覽（秘書 12/7：要切到司機行程頁才知道司機看到什麼、預留時間夠不夠）：
  * ① 時間軸：上車 → 預計到 → 開始，算出預留幾分，不夠標紅／黃，一鍵多提早；
- * ② 司機會看到：跟司機行程頁、「傳這趟」一模一樣的文字（同一個函式產生）。
+ * ② 司機會看到：跟司機行程頁、「分享／複製」那句一模一樣的文字（同一個函式產生）。
  */
 function DriverPreview({
   trip,
@@ -2289,7 +2289,7 @@ function DriverPreview({
           </p>
         ))}
         <p className="text-xs text-muted-foreground">
-          按「傳這趟」轉給司機的是：{legs.map((l) => legForwardText(l)).join("／")}
+          司機行程頁「分享／複製」給司機的一句話：{legs.map((l) => legForwardText(l)).join("／")}
         </p>
       </div>
     </div>
