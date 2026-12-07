@@ -88,6 +88,9 @@ import {
   DRIVER_PICKUP_OPTIONS,
   DEFAULT_PICKUP_MINUTES,
   DEFAULT_PICKUP_PLACE,
+  driverLegs,
+  legForwardText,
+  legLine,
   type DriverTrip,
 } from "@/lib/driver";
 import { RulesBox } from "./teacher-rules";
@@ -1658,10 +1661,19 @@ export function EventModal({
                     startWall={startWall}
                     endWall={endWall}
                     pickupMinutes={watch("driverPickupMinutes")}
-                    home={watch("driverPickupLocation").trim() || DEFAULT_PICKUP_PLACE}
-                    back={watch("driverDropoffLocation").trim() || DEFAULT_PICKUP_PLACE}
-                    dest={watch("location").trim() || "（地點未填）"}
-                    hasNote={(watch("driverNote") ?? "").trim().length > 0}
+                    pickupLocation={watch("driverPickupLocation")}
+                    dropoffLocation={watch("driverDropoffLocation")}
+                    location={watch("location") ?? ""}
+                    note={watch("driverNote") ?? ""}
+                    title={watch("title") ?? ""}
+                    passengers={watch("subjectIds")
+                      .map((id) => allContacts.find((c) => c.id === id)?.name)
+                      .filter((n): n is string => !!n)}
+                    passenger={event?.driver?.passenger ?? null}
+                    travelMinutes={travel?.minutes ?? null}
+                    onAddBuffer={(m) =>
+                      setValue("driverPickupMinutes", getValues("driverPickupMinutes") + m)
+                    }
                   />
                 </div>
               )}
@@ -2135,54 +2147,143 @@ function PlanAmountHint({
   );
 }
 
-/** 司機接送預覽：讓使用者確認上車時間與起訖點 */
+/**
+ * 司機接送預覽（秘書 12/7：要切到司機行程頁才知道司機看到什麼、預留時間夠不夠）：
+ * ① 時間軸：上車 → 預計到 → 開始，算出預留幾分，不夠標紅／黃，一鍵多提早；
+ * ② 司機會看到：跟司機行程頁、「傳這趟」一模一樣的文字（同一個函式產生）。
+ */
 function DriverPreview({
   trip,
   allDay,
   startWall,
   endWall,
   pickupMinutes,
-  home,
-  back: backTo,
-  dest,
-  hasNote,
+  pickupLocation,
+  dropoffLocation,
+  location,
+  note,
+  title,
+  passengers,
+  passenger,
+  travelMinutes,
+  onAddBuffer,
 }: {
   trip: DriverTrip;
   allDay: boolean;
   startWall: string;
   endWall: string;
   pickupMinutes: number;
-  home: string;
-  /** 回程送到 */
-  back: string;
-  dest: string;
-  /** 有寫給司機的備註：路線照備註走（可能中途繞好幾站），預覽就不自己猜起訖點 */
-  hasNote: boolean;
+  pickupLocation: string;
+  dropoffLocation: string;
+  location: string;
+  note: string;
+  title: string;
+  /** 主角姓名（司機頁的乘客） */
+  passengers: string[];
+  /** 沒有主角時的乘客（財務預約） */
+  passenger: string | null;
+  /** 地圖估的單程車程；沒估過＝null */
+  travelMinutes: number | null;
+  onAddBuffer: (minutes: number) => void;
 }) {
-  const lines: string[] = [];
-  const leave = allDay ? "整日" : addMinutesToWall(startWall, -pickupMinutes).slice(11);
-  const back = allDay ? "整日" : addMinutesToWall(endWall, pickupMinutes).slice(11);
-  // Elsa 11/19：一趟接好幾個人、中途停便利商店時，「家 → C&C」跟備註對不上，只留時間、路線看備註
-  if (trip !== "from") {
-    lines.push(hasNote ? `去程 ${leave} 出發` : `去程 ${leave} 上車：${home} → ${dest}`);
-  }
-  if (trip !== "to") {
-    const t = allDay ? "整日" : endWall.slice(11);
-    const arrive = pickupMinutes > 0 && !allDay ? `，約 ${back} ${hasNote ? "回到" : "到"}` : "";
-    lines.push(hasNote ? `回程 ${t} 接${arrive}` : `回程 ${t} 上車：${dest} → ${backTo}${arrive}`);
-  }
-  if (hasNote) lines.push("路線照上面的備註");
-  // 車程也算沒空：讓使用者知道空檔會從哪裡算起
-  if (!allDay && pickupMinutes > 0) {
-    const from = trip === "from" ? startWall.slice(11) : leave;
-    const to = trip === "to" ? endWall.slice(11) : back;
-    lines.push(`含車程 ${from}–${to} 都不算空檔`);
-  }
+  const legs = driverLegs({
+    id: "preview",
+    title,
+    location,
+    starts_at: taipeiWallToUtcISO(startWall),
+    ends_at: taipeiWallToUtcISO(endWall),
+    all_day: allDay,
+    subjectNames: passengers,
+    driver: {
+      trip,
+      pickupMinutes,
+      pickupLocation: pickupLocation.trim() || null,
+      dropoffLocation: dropoffLocation.trim() || null,
+      note: note.trim() || null,
+      passenger,
+    },
+  });
+  const home = pickupLocation.trim() || DEFAULT_PICKUP_PLACE;
+  const backTo = dropoffLocation.trim() || DEFAULT_PICKUP_PLACE;
+  const dest = location.trim() || "（地點未填）";
+  const hhmm = (w: string) => w.slice(11, 16);
+  const leave = addMinutesToWall(startWall, -pickupMinutes);
+  // 預留＝提早的時間 − 地圖車程；沒估過車程就不知道，提示去估
+  const buffer = travelMinutes == null ? null : pickupMinutes - travelMinutes;
+  const ride = travelMinutes ?? pickupMinutes;
+
   return (
-    <div className="rounded bg-muted/50 px-2 py-1.5 text-xs text-muted-foreground">
-      {lines.map((l) => (
-        <div key={l}>{l}</div>
-      ))}
+    <div className="space-y-2 rounded-lg border bg-muted/30 p-2.5 text-sm">
+      {!allDay && (
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-muted-foreground">時間檢查</p>
+          {trip !== "from" && (
+            <div>
+              <p>
+                去程 <b>{hhmm(leave)}</b> {home}上車 → 約 {hhmm(addMinutesToWall(leave, ride))} 到{dest}
+                → <b>{hhmm(startWall)}</b> 開始
+              </p>
+              {buffer == null ? (
+                <p className="text-xs text-muted-foreground">
+                  車程還沒用地圖估，抵達時間是照「提早 {pickupMinutes} 分」推的，不確定夠不夠。
+                </p>
+              ) : (
+                <p
+                  className={cn(
+                    "text-xs",
+                    buffer < 0
+                      ? "font-medium text-destructive"
+                      : buffer < 10
+                        ? "font-medium text-amber-600 dark:text-amber-400"
+                        : "text-emerald-700 dark:text-emerald-400",
+                  )}
+                >
+                  {buffer < 0
+                    ? `地圖車程 ${travelMinutes} 分，只提早 ${pickupMinutes} 分：會遲到約 ${-buffer} 分`
+                    : buffer < 10
+                      ? `只預留 ${buffer} 分（塞車、停車就不夠）`
+                      : `預留 ${buffer} 分`}
+                  {buffer < 10 && (
+                    <button
+                      type="button"
+                      className="ml-2 rounded border border-current px-1.5 py-0.5"
+                      onClick={() => onAddBuffer(10 - buffer)}
+                    >
+                      改成預留 10 分
+                    </button>
+                  )}
+                </p>
+              )}
+            </div>
+          )}
+          {trip !== "to" && (
+            <p>
+              回程 <b>{hhmm(endWall)}</b> 結束在{dest}上車 → 約 {hhmm(addMinutesToWall(endWall, ride))} 到
+              {backTo}
+            </p>
+          )}
+          {pickupMinutes > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {trip === "from" ? hhmm(startWall) : hhmm(leave)}–
+              {trip === "to" ? hhmm(endWall) : hhmm(addMinutesToWall(endWall, ride))}{" "}
+              含車程都不算空檔
+            </p>
+          )}
+        </div>
+      )}
+      <div className="space-y-1 border-t pt-2">
+        <p className="text-xs font-medium text-muted-foreground">
+          司機行程頁會顯示（不含行程名稱）
+        </p>
+        {legs.map((l) => (
+          <p key={l.kind} className="rounded bg-background px-2 py-1">
+            {legLine(l, false)}
+          </p>
+        ))}
+        <p className="text-xs text-muted-foreground">
+          按「傳這趟」轉給司機的是：{legs.map((l) => legForwardText(l)).join("／")}
+        </p>
+      </div>
     </div>
   );
 }
