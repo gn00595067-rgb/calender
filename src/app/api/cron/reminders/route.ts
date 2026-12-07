@@ -220,6 +220,26 @@ async function remindOverdueProposals(sb: SupabaseClient, now: Date): Promise<nu
 /** 上車前多久推「可以傳給司機了」 */
 const FORWARD_AHEAD_MS = 2 * 3600_000;
 
+/** 台北時間的「時」 */
+function taipeiHour(t: number): number {
+  return Number(
+    new Date(t).toLocaleString("en-US", { timeZone: "Asia/Taipei", hour: "numeric", hourCycle: "h23" }),
+  );
+}
+
+/**
+ * 什麼時候推：上車前 2 小時；落在夜裡（22:00–07:00）就改前一晚 21:00，
+ * 早上 7:30 的趟次才不會凌晨 5:30 吵人。回傳 [推播時間, 是否改成前一晚]。
+ */
+function forwardPushAt(at: number): [number, boolean] {
+  const t = at - FORWARD_AHEAD_MS;
+  const h = taipeiHour(t);
+  if (h >= 7 && h < 22) return [t, false];
+  // 上車日（台北）前一天 21:00＝上車日 00:00 − 3 小時
+  const day = new Date(at).toLocaleString("sv-SE", { timeZone: "Asia/Taipei" }).slice(0, 10);
+  return [new Date(`${day}T00:00:00+08:00`).getTime() - 3 * 3600_000, true];
+}
+
 /**
  * 每一趟車上車前 2 小時，推播給行事曆擁有者：內容就是可直接轉給司機的一句話，
  * 點開到司機行程頁那一趟按「傳給司機」（Peggy 12/7：不用整張表、也不用二次加工）。
@@ -228,7 +248,6 @@ const FORWARD_AHEAD_MS = 2 * 3600_000;
  */
 async function pushDriverForwards(sb: SupabaseClient, now: Date): Promise<number> {
   if (!pushConfigured()) return 0;
-  // 去程上車＝開始 − 提早（最多 120 分），所以開始在 4 小時內都可能到點
   const { data, error } = await sb
     .from("events")
     .select(
@@ -237,7 +256,8 @@ async function pushDriverForwards(sb: SupabaseClient, now: Date): Promise<number
     .eq("needs_driver", true)
     .eq("all_day", false)
     .gte("ends_at", now.toISOString())
-    .lte("starts_at", new Date(now.getTime() + FORWARD_AHEAD_MS + 120 * 60_000).toISOString());
+    // 前一晚 21:00 就可能推隔天早上 7 點前的趟次 → 往後看 14 小時（含提早 2 小時）
+    .lte("starts_at", new Date(now.getTime() + 14 * 3600_000).toISOString());
   if (error) {
     console.error("[cron/reminders] driver forward", error.message);
     return 0;
@@ -277,14 +297,15 @@ async function pushDriverForwards(sb: SupabaseClient, now: Date): Promise<number
       const col = l.kind === "to" ? "driver_to_push_sent_at" : "driver_from_push_sent_at";
       if (r[col]) continue;
       const at = new Date(l.at).getTime();
-      if (at - now.getTime() > FORWARD_AHEAD_MS) continue;
+      const [pushAt, evening] = forwardPushAt(at);
+      if (now.getTime() < pushAt) continue;
       // 上車時間已過（例如剛補登的行程）：不推，直接標記
       if (at > now.getTime()) {
         const owner = ownerByCal.get(r.calendar_id as string);
         if (owner) {
           try {
             n += await sendPushToUser(sb, owner, {
-              title: `🚗 可以傳給司機了（${l.kind === "to" ? "去程" : "回程"}）`,
+              title: `🚗 ${evening ? "明早的接送，可以先傳給司機" : "可以傳給司機了"}（${l.kind === "to" ? "去程" : "回程"}）`,
               body: legForwardText(l),
               tag: `driver-${legKey(l)}`,
               url: `/driver?leg=${legKey(l)}`,

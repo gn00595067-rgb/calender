@@ -2228,7 +2228,7 @@ function DriverPreview({
           {trip !== "from" && (
             <div>
               <p>
-                去程 <b>{hhmm(leave)}</b> {home}上車 → 約 {hhmm(addMinutesToWall(leave, ride))} 到{dest}
+                去程 <b>{hhmm(leave)}</b> {home}上車 → 約 {hhmm(addMinutesToWall(leave, ride))} 到{dest}{" "}
                 → <b>{hhmm(startWall)}</b> 開始
               </p>
               {buffer == null ? (
