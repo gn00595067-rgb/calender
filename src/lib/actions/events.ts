@@ -574,8 +574,8 @@ const updateSchema = baseEventSchema
      * 新的幾筆用編輯後的內容與時刻，併入同一系列。
      */
     addDates: z.array(dateOnly).max(400).optional().default([]),
-    /** 縮短重複：系列裡這天（台北）之後的筆全部刪掉（點開的這筆不刪） */
-    trimAfter: dateOnly.optional().nullable(),
+    /** 縮短重複或取消某個星期：系列裡這些日期（台北）的筆刪掉（點開的這筆與之前的不刪） */
+    removeDates: z.array(dateOnly).max(400).optional().default([]),
     /** 單筆改成重複時的規則（指定日期＝null） */
     recurrenceRule: z.enum(["daily", "weekly", "biweekly", "monthly"]).optional().nullable(),
   });
@@ -748,16 +748,17 @@ export async function updateEventAction(
       added = addDates.length;
     }
 
-    // 縮短重複：直接改「重複到」較早的日期 → 之後的筆連同費用一起刪
+    // 縮短重複／取消某個星期（週二、四→只剩週二）：那些日期的筆連同費用一起刪
     let removed = 0;
-    if (d.trimAfter && current.recurrence_group_id) {
-      if (d.trimAfter < taipeiDate(current.starts_at)) return fail("重複到的日期不能早於這一筆");
+    if (d.removeDates.length && current.recurrence_group_id) {
+      const from = taipeiDate(current.starts_at);
+      const drop = new Set(d.removeDates.filter((ds) => ds > from));
       const { data: all } = await supabase
         .from("events")
         .select("id, starts_at")
         .eq("recurrence_group_id", current.recurrence_group_id);
       const ids = (all ?? [])
-        .filter((t) => t.id !== current.id && taipeiDate(t.starts_at) > d.trimAfter!)
+        .filter((t) => t.id !== current.id && drop.has(taipeiDate(t.starts_at)))
         .map((t) => t.id);
       const err = await deleteEventsWithFinance(supabase, user.id, ids);
       if (err) return fail(err);

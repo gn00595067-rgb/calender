@@ -137,6 +137,8 @@ interface FormValues {
   driverNote: string;
   /** 編輯重複行程：延長重複到哪天（空＝不延長） */
   extendUntil: string;
+  /** 編輯每週重複行程：從這筆起改成每週幾（如週二→週二、四） */
+  seriesWeekdays: number[];
 }
 
 function plusMonths(dateStr: string, m: number): string {
@@ -301,6 +303,7 @@ export function EventModal({
       driverDropoffLocation: "",
       driverNote: "",
       extendUntil: "",
+      seriesWeekdays: [],
     };
   }
 
@@ -366,6 +369,7 @@ export function EventModal({
         driverDropoffLocation: event.driver?.dropoffLocation ?? "",
         driverNote: event.driver?.note ?? "",
         extendUntil: "",
+        seriesWeekdays: [],
       });
     } else {
       reset(buildDefaults());
@@ -561,18 +565,42 @@ export function EventModal({
     | "biweekly"
     | "monthly"
     | null;
-  // 「重複到」預先帶系列最後一天：往後改＝延長、往前改＝縮短
+  /** 這筆的原本日期：改重複只動這天之後的筆（點開的這筆不刪） */
+  const eventDate = event ? utcToTaipeiWall(event.starts_at).slice(0, 10) : null;
+  /** 系列從這筆起出現過的星期（每週二、四） */
+  const seriesWeekdaysNow = [
+    ...new Set(
+      seriesDates.filter((d) => !eventDate || d >= eventDate).map((d) => wallWeekday(`${d}T12:00`)),
+    ),
+  ].sort();
+  // 「重複到」預先帶系列最後一天、星期帶目前的：往後改＝延長、往前改＝縮短、星期可加減
   useEffect(() => {
-    if (open && seriesLast && !getValues("extendUntil")) setValue("extendUntil", seriesLast);
+    if (!open || !seriesLast) return;
+    if (!getValues("extendUntil")) setValue("extendUntil", seriesLast);
+    if (!getValues("seriesWeekdays").length) setValue("seriesWeekdays", seriesWeekdaysNow);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, seriesLast]);
-  /** 這筆的原本日期：縮短最早只能到這天（點開的這筆不刪） */
-  const eventDate = event ? utcToTaipeiWall(event.starts_at).slice(0, 10) : null;
-  /** 縮短重複：保留到哪天（不縮短＝null） */
-  function trimAfterOf(v: FormValues): string | null {
-    if (!isRecurringEdit || !seriesLast || !v.extendUntil || v.extendUntil >= seriesLast) return null;
-    if (eventDate && v.extendUntil < eventDate) return null;
-    return v.extendUntil;
+
+  /** 每週系列：從這筆起照選的星期排到「重複到」那天，應有的日期 */
+  function weeklyTargetOf(v: FormValues): string[] | null {
+    if (seriesRule !== "weekly" || !eventDate || !seriesLast || !v.seriesWeekdays.length) return null;
+    // 星期沒動就不重排：個別挪過日子的那幾筆，單純存檔不能被當成多的刪掉
+    if ([...v.seriesWeekdays].sort().join() === seriesWeekdaysNow.join()) return null;
+    return generateDates(eventDate, "weekly", v.extendUntil || seriesLast, v.seriesWeekdays);
+  }
+
+  /** 改重複要刪的日期：「重複到」改早、或每週取消了某個星期（點開的這筆不刪） */
+  function removeDatesOf(v: FormValues): string[] {
+    if (!isRecurringEdit || !seriesLast || !eventDate) return [];
+    const after = seriesDates.filter((d) => d > eventDate);
+    const target = weeklyTargetOf(v);
+    if (target) {
+      const keep = new Set(target);
+      return after.filter((d) => !keep.has(d));
+    }
+    const until = v.extendUntil;
+    if (!until || until >= seriesLast || until < eventDate) return [];
+    return after.filter((d) => d > until);
   }
 
   /** 存檔時要多建的日期：單筆改成重複，或延長重複系列 */
@@ -589,13 +617,14 @@ export function EventModal({
         dates: v.recurrenceDates,
       }).filter((d) => d !== start);
     }
+    // 每週：照選的星期補齊缺的日期（週二→週二、四：之後每個週四都新增）
+    const target = weeklyTargetOf(v);
+    if (target) {
+      const have = new Set(seriesDates);
+      return target.filter((d) => d !== eventDate && !have.has(d));
+    }
     if (!seriesRule || !seriesLast || !v.extendUntil || v.extendUntil <= seriesLast) return [];
-    // 每週：沿用系列裡出現過的星期（每週二、四）
-    const weekdays =
-      seriesRule === "weekly" ? [...new Set(seriesDates.map((d) => wallWeekday(`${d}T12:00`)))] : null;
-    return generateDates(seriesLast, seriesRule, v.extendUntil, weekdays).filter(
-      (d) => d > seriesLast,
-    );
+    return generateDates(seriesLast, seriesRule, v.extendUntil).filter((d) => d > seriesLast);
   }
 
   const financePaymentMethod = watch("financePaymentMethod");
@@ -894,7 +923,7 @@ export function EventModal({
               travel: travelPayload,
               lessonMode: v.subjectIds.length > 1 ? v.lessonMode : "together",
               addDates,
-              trimAfter: trimAfterOf(v),
+              removeDates: removeDatesOf(v),
               recurrenceRule:
                 !isRecurringEdit && v.recurrence !== "none" && v.recurrence !== "dates"
                   ? v.recurrence
@@ -918,11 +947,13 @@ export function EventModal({
       const base =
         mode === "create"
           ? "已新增行程"
-          : added
-            ? `已更新行程，並新增 ${added} 筆重複`
-            : removed
-              ? `已更新行程，並刪除之後 ${removed} 筆重複`
-              : "已更新行程";
+          : [
+              "已更新行程",
+              added ? `新增 ${added} 筆重複` : "",
+              removed ? `刪除之後 ${removed} 筆重複` : "",
+            ]
+              .filter(Boolean)
+              .join("，");
       // 一句話把人事時地念一次，讓輸入的人（或第二個人）一眼核對
       const sentence = sentenceOf(v);
       const confirm = {
@@ -1411,10 +1442,22 @@ export function EventModal({
                 register={register("extendUntil")}
                 adding={addDatesOf(watch()).length}
                 minDate={eventDate}
-                removing={(() => {
-                  const t = trimAfterOf(watch());
-                  return t ? seriesDates.filter((d) => d > t).length : 0;
-                })()}
+                removing={removeDatesOf(watch()).length}
+                weekdays={
+                  seriesRule === "weekly" ? (
+                    <Controller
+                      control={control}
+                      name="seriesWeekdays"
+                      render={({ field }) => (
+                        <WeekdayChips
+                          value={field.value}
+                          // 至少留一天
+                          onChange={(next) => next.length && field.onChange(next)}
+                        />
+                      )}
+                    />
+                  ) : null
+                }
               />
             )}
             {!isRecurringEdit && (
@@ -1479,33 +1522,7 @@ export function EventModal({
                       control={control}
                       name="recurrenceWeekdays"
                       render={({ field }) => (
-                        <div className="flex flex-wrap gap-1.5">
-                          {WEEKDAY_CHIPS.map((w) => {
-                            const on = field.value.includes(w.value);
-                            return (
-                              <button
-                                key={w.value}
-                                type="button"
-                                aria-pressed={on}
-                                onClick={() =>
-                                  field.onChange(
-                                    on
-                                      ? field.value.filter((d) => d !== w.value)
-                                      : [...field.value, w.value],
-                                  )
-                                }
-                                className={
-                                  "flex size-9 items-center justify-center rounded-full border text-sm font-medium transition " +
-                                  (on
-                                    ? "border-primary bg-primary text-primary-foreground"
-                                    : "hover:border-primary hover:bg-accent")
-                                }
-                              >
-                                {w.label}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        <WeekdayChips value={field.value} onChange={field.onChange} />
                       )}
                     />
                     <p className="text-xs text-muted-foreground">
@@ -2576,7 +2593,40 @@ const RULE_LABEL: Record<string, string> = {
   monthly: "每月",
 };
 
-/** 編輯重複行程：顯示系列共幾次；「重複到」可直接改（往後＝延長、往前＝刪掉之後的筆） */
+/** 星期多選籤（每週二、四） */
+function WeekdayChips({
+  value,
+  onChange,
+}: {
+  value: number[];
+  onChange: (next: number[]) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {WEEKDAY_CHIPS.map((w) => {
+        const on = value.includes(w.value);
+        return (
+          <button
+            key={w.value}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(on ? value.filter((d) => d !== w.value) : [...value, w.value])}
+            className={
+              "flex size-9 items-center justify-center rounded-full border text-sm font-medium transition " +
+              (on
+                ? "border-primary bg-primary text-primary-foreground"
+                : "hover:border-primary hover:bg-accent")
+            }
+          >
+            {w.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 編輯重複行程：顯示系列共幾次；星期、「重複到」可直接改（多的新增、少的刪掉之後的筆） */
 function SeriesExtendField({
   rule,
   count,
@@ -2585,6 +2635,7 @@ function SeriesExtendField({
   adding,
   removing,
   minDate,
+  weekdays,
 }: {
   rule: string | null;
   count: number;
@@ -2593,6 +2644,8 @@ function SeriesExtendField({
   adding: number;
   removing: number;
   minDate: string | null;
+  /** 每週系列的星期選擇（其他規則＝null） */
+  weekdays: React.ReactNode;
 }) {
   return (
     <div className="space-y-2 rounded-lg border p-3">
@@ -2601,6 +2654,14 @@ function SeriesExtendField({
         {rule ? RULE_LABEL[rule] ?? "重複" : "指定日期"}
         {last ? `，目前到 ${shortDateLabel(last)}，共 ${count} 次` : ""}
       </p>
+      {weekdays && (
+        <div className="space-y-1.5">
+          <Label className="text-xs">
+            每週幾（從這一筆{minDate ? ` ${shortDateLabel(minDate)}` : ""} 起套用）
+          </Label>
+          {weekdays}
+        </div>
+      )}
       <div className="space-y-1.5">
         <Label htmlFor="ev-extend" className="text-xs">
           重複到（改日期即可延長或提早結束）
