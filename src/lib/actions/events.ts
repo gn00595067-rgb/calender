@@ -574,13 +574,15 @@ const updateSchema = baseEventSchema
      * 新的幾筆用編輯後的內容與時刻，併入同一系列。
      */
     addDates: z.array(dateOnly).max(400).optional().default([]),
+    /** 縮短重複：系列裡這天（台北）之後的筆全部刪掉（點開的這筆不刪） */
+    trimAfter: dateOnly.optional().nullable(),
     /** 單筆改成重複時的規則（指定日期＝null） */
     recurrenceRule: z.enum(["daily", "weekly", "biweekly", "monthly"]).optional().nullable(),
   });
 
 export async function updateEventAction(
   input: unknown,
-): Promise<ActionResult<{ warning?: string; added?: number }>> {
+): Promise<ActionResult<{ warning?: string; added?: number; removed?: number }>> {
   const parsed = updateSchema.safeParse(input);
   if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "輸入有誤");
   const d = parsed.data;
@@ -746,11 +748,43 @@ export async function updateEventAction(
       added = addDates.length;
     }
 
+    // 縮短重複：直接改「重複到」較早的日期 → 之後的筆連同費用一起刪
+    let removed = 0;
+    if (d.trimAfter && current.recurrence_group_id) {
+      if (d.trimAfter < taipeiDate(current.starts_at)) return fail("重複到的日期不能早於這一筆");
+      const { data: all } = await supabase
+        .from("events")
+        .select("id, starts_at")
+        .eq("recurrence_group_id", current.recurrence_group_id);
+      const ids = (all ?? [])
+        .filter((t) => t.id !== current.id && taipeiDate(t.starts_at) > d.trimAfter!)
+        .map((t) => t.id);
+      const err = await deleteEventsWithFinance(supabase, user.id, ids);
+      if (err) return fail(err);
+      removed = ids.length;
+    }
+
     revalidatePath("/", "layout");
-    return { ok: true, data: { warning, added } };
+    return { ok: true, data: { warning, added, removed } };
   } catch (e) {
     return fail(e instanceof Error ? e.message : "操作失敗");
   }
+}
+
+/** 刪行程連同費用；回傳錯誤訊息（成功＝null） */
+async function deleteEventsWithFinance(
+  supabase: Supa,
+  userId: string,
+  eventIds: string[],
+): Promise<string | null> {
+  if (eventIds.length === 0) return null;
+  // finance_records.event_id 是 on delete set null，不先刪會留下「（無關聯行程）」孤兒費用
+  // 家庭老師看不到財務表，系統代記的費用由伺服器一起刪
+  await deleteSchedulerFinance(userId, eventIds);
+  const fin = await supabase.from("finance_records").delete().in("event_id", eventIds);
+  if (fin.error) return fin.error.message;
+  const ev = await supabase.from("events").delete().in("id", eventIds);
+  return ev.error?.message ?? null;
 }
 
 export async function deleteEventAction(
@@ -764,13 +798,6 @@ export async function deleteEventAction(
     return fail("參數有誤");
   try {
     const { supabase, user } = await getAuthed();
-    // finance_records.event_id 是 on delete set null，不先刪會留下「（無關聯行程）」孤兒費用
-    const deleteFinance = async (eventIds: string[]) => {
-      if (eventIds.length === 0) return null;
-      // 家庭老師看不到財務表，系統代記的費用由伺服器一起刪
-      await deleteSchedulerFinance(user.id, eventIds);
-      return (await supabase.from("finance_records").delete().in("event_id", eventIds)).error;
-    };
     if (scope === "following") {
       const { data: current } = await supabase
         .from("events")
@@ -786,21 +813,14 @@ export async function deleteEventAction(
         const targets = (all ?? []).filter(
           (t) => weekday == null || taipeiWeekday(t.starts_at) === weekday,
         );
-        const finErr = await deleteFinance(targets.map((t) => t.id));
-        if (finErr) return fail(finErr.message);
-        const { error } = await supabase
-          .from("events")
-          .delete()
-          .in("id", targets.map((t) => t.id));
-        if (error) return fail(error.message);
+        const err = await deleteEventsWithFinance(supabase, user.id, targets.map((t) => t.id));
+        if (err) return fail(err);
         revalidatePath("/", "layout");
         return { ok: true, data: undefined };
       }
     }
-    const finErr = await deleteFinance([id]);
-    if (finErr) return fail(finErr.message);
-    const { error } = await supabase.from("events").delete().eq("id", id);
-    if (error) return fail(error.message);
+    const err = await deleteEventsWithFinance(supabase, user.id, [id]);
+    if (err) return fail(err);
     revalidatePath("/", "layout");
     return { ok: true, data: undefined };
   } catch (e) {

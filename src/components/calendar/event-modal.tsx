@@ -561,6 +561,19 @@ export function EventModal({
     | "biweekly"
     | "monthly"
     | null;
+  // 「重複到」預先帶系列最後一天：往後改＝延長、往前改＝縮短
+  useEffect(() => {
+    if (open && seriesLast && !getValues("extendUntil")) setValue("extendUntil", seriesLast);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, seriesLast]);
+  /** 這筆的原本日期：縮短最早只能到這天（點開的這筆不刪） */
+  const eventDate = event ? utcToTaipeiWall(event.starts_at).slice(0, 10) : null;
+  /** 縮短重複：保留到哪天（不縮短＝null） */
+  function trimAfterOf(v: FormValues): string | null {
+    if (!isRecurringEdit || !seriesLast || !v.extendUntil || v.extendUntil >= seriesLast) return null;
+    if (eventDate && v.extendUntil < eventDate) return null;
+    return v.extendUntil;
+  }
 
   /** 存檔時要多建的日期：單筆改成重複，或延長重複系列 */
   function addDatesOf(v: FormValues): string[] {
@@ -881,6 +894,7 @@ export function EventModal({
               travel: travelPayload,
               lessonMode: v.subjectIds.length > 1 ? v.lessonMode : "together",
               addDates,
+              trimAfter: trimAfterOf(v),
               recurrenceRule:
                 !isRecurringEdit && v.recurrence !== "none" && v.recurrence !== "dates"
                   ? v.recurrence
@@ -899,12 +913,16 @@ export function EventModal({
         if (r.ok) deleted++;
       }
       const added = mode === "edit" && res.data && "added" in res.data ? (res.data.added ?? 0) : 0;
+      const removed =
+        mode === "edit" && res.data && "removed" in res.data ? (res.data.removed ?? 0) : 0;
       const base =
         mode === "create"
           ? "已新增行程"
           : added
             ? `已更新行程，並新增 ${added} 筆重複`
-            : "已更新行程";
+            : removed
+              ? `已更新行程，並刪除之後 ${removed} 筆重複`
+              : "已更新行程";
       // 一句話把人事時地念一次，讓輸入的人（或第二個人）一眼核對
       const sentence = sentenceOf(v);
       const confirm = {
@@ -1392,6 +1410,11 @@ export function EventModal({
                 last={seriesLast}
                 register={register("extendUntil")}
                 adding={addDatesOf(watch()).length}
+                minDate={eventDate}
+                removing={(() => {
+                  const t = trimAfterOf(watch());
+                  return t ? seriesDates.filter((d) => d > t).length : 0;
+                })()}
               />
             )}
             {!isRecurringEdit && (
@@ -2553,43 +2576,50 @@ const RULE_LABEL: Record<string, string> = {
   monthly: "每月",
 };
 
-/** 編輯重複行程：顯示系列共幾次、到哪天；有規則的系列可延長 */
+/** 編輯重複行程：顯示系列共幾次；「重複到」可直接改（往後＝延長、往前＝刪掉之後的筆） */
 function SeriesExtendField({
   rule,
   count,
   last,
   register: reg,
   adding,
+  removing,
+  minDate,
 }: {
   rule: string | null;
   count: number;
   last: string | null;
   register: import("react-hook-form").UseFormRegisterReturn;
   adding: number;
+  removing: number;
+  minDate: string | null;
 }) {
   return (
     <div className="space-y-2 rounded-lg border p-3">
       <Label className="font-medium">重複</Label>
       <p className="text-sm">
         {rule ? RULE_LABEL[rule] ?? "重複" : "指定日期"}
-        {last ? `，到 ${shortDateLabel(last)}，共 ${count} 次` : ""}
+        {last ? `，目前到 ${shortDateLabel(last)}，共 ${count} 次` : ""}
       </p>
-      {rule ? (
-        <div className="space-y-1.5">
-          <Label htmlFor="ev-extend" className="text-xs">
-            延長重複到（選填）
-          </Label>
-          <Input id="ev-extend" type="date" min={last ?? undefined} {...reg} />
-          {adding > 0 && (
-            <p className="text-xs text-primary">存檔後會再新增 {adding} 筆（內容、時間照這筆）。</p>
-          )}
-        </div>
-      ) : (
-        <p className="text-xs text-muted-foreground">要加日期，請另外新增一筆「指定日期」行程。</p>
+      <div className="space-y-1.5">
+        <Label htmlFor="ev-extend" className="text-xs">
+          重複到（改日期即可延長或提早結束）
+        </Label>
+        <Input id="ev-extend" type="date" min={minDate ?? undefined} {...reg} />
+        {adding > 0 && (
+          <p className="text-xs text-primary">存檔後會再新增 {adding} 筆（內容、時間照這筆）。</p>
+        )}
+        {removing > 0 && (
+          <p className="text-xs font-medium text-destructive">
+            存檔後會刪除之後的 {removing} 筆（連同它們的費用紀錄）。
+          </p>
+        )}
+      </div>
+      {!rule && (
+        <p className="text-xs text-muted-foreground">
+          指定日期的系列只能提早結束；要加日期，請另外新增一筆「指定日期」行程。
+        </p>
       )}
-      <p className="text-xs text-muted-foreground">
-        要提早結束：點最後想保留那筆的下一筆 → 刪除 →「此筆與之後全部」。
-      </p>
     </div>
   );
 }
