@@ -78,6 +78,8 @@ export interface DriverLeg {
   title: string;
   note: string | null;
   allDay: boolean;
+  /** 來回的其中一趟（回程上車處就是去程目的地） */
+  roundTrip: boolean;
 }
 
 /** 一筆行程拆成去程／回程（來回＝兩趟） */
@@ -94,6 +96,7 @@ export function driverLegs(e: DriverEventLike): DriverLeg[] {
     title: e.title,
     note: e.driver.note,
     allDay: e.all_day,
+    roundTrip: e.driver.trip === "round",
   };
   const legs: DriverLeg[] = [];
   if (e.driver.trip !== "from") {
@@ -137,9 +140,26 @@ export function groupLegsByDay(legs: DriverLeg[]): { day: string; label: string;
 /** 長途／機場／高鐵：司機要先估車程，目的地提前講（Peggy 車上守則的例外） */
 const TELL_AHEAD = /機場|航廈|高鐵|車站|台鐵/;
 
+/** 司機自己去辦事（乘客就是司機，如送車去改裝廠）：沒有要保密的對象 */
+function isDriverOwnErrand(l: Pick<DriverLeg, "passengers">): boolean {
+  return l.passengers.includes("司機");
+}
+
 /** 去程目的地要不要先告訴司機（守則：上車再講，長途例外） */
 export function tellDestAhead(to: string): boolean {
   return TELL_AHEAD.test(to);
+}
+
+/**
+ * 照守則藏起來的地點：去程目的地、來回的回程上車處（＝去程目的地，寫了等於洩漏；
+ * 秘書 12/7：「一個上車再講、一個寫好上車點，那意義是什麼？」）。
+ * 長途、司機自己的事不藏；只有回程（沒有去程）要寫，不然司機不知道去哪接。
+ */
+function hiddenLeg(l: DriverLeg): { from: string; to: string } {
+  if (isDriverOwnErrand(l)) return { from: l.from, to: l.to };
+  if (l.kind === "to") return { from: l.from, to: tellDestAhead(l.to) ? l.to : "（上車再講）" };
+  if (l.roundTrip && !tellDestAhead(l.from)) return { from: "（去程下車處）", to: l.to };
+  return { from: l.from, to: l.to };
 }
 
 /**
@@ -148,10 +168,10 @@ export function tellDestAhead(to: string): boolean {
  */
 export function legLine(l: DriverLeg, showTitle: boolean, hideDest = false): string {
   const time = l.allDay ? "整日" : D.time(l.at);
-  const to = hideDest && l.kind === "to" && !tellDestAhead(l.to) ? "（上車再講）" : l.to;
+  const { from, to } = hideDest ? hiddenLeg(l) : l;
   const parts = [
     `${time} ${l.kind === "to" ? "去程" : "回程"}`,
-    `${l.from} → ${to}`,
+    `${from} → ${to}`,
     l.passengers,
   ];
   if (showTitle) parts.push(l.title);
@@ -181,6 +201,10 @@ export function driverScheduleText(
  */
 export function legForwardText(l: DriverLeg): string {
   const when = `${dayLabel(l.at)} ${l.allDay ? "整日" : D.time(l.at)}`;
+  // 司機自己去辦事：沒有要接的人
+  if (isDriverOwnErrand(l)) {
+    return l.kind === "to" ? `${when} 從${l.from}出發去${l.to}` : `${when} 從${l.from}回${l.to}`;
+  }
   const who = l.passengers === "本人" ? "" : l.passengers;
   if (l.kind === "to") {
     const ahead = tellDestAhead(l.to) ? `，要去${l.to}` : "";

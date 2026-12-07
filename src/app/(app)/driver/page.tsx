@@ -132,11 +132,12 @@ function DriverSchedule() {
     }
   };
 
-  // 一趟一趟傳（Peggy 12/7）：手機直接開分享（選 LINE），不支援就複製
+  // 一趟一趟傳（Peggy 12/7）：手機開分享選單選 LINE；電腦直接複製
+  // （秘書 12/7：電腦的分享選單只有 mail，沒有 LINE）
   const forward = async (l: DriverLeg) => {
     const t = legForwardText(l);
     try {
-      if (navigator.share) {
+      if (navigator.share && window.matchMedia("(pointer: coarse)").matches) {
         await navigator.share({ text: t });
         return;
       }
@@ -239,7 +240,7 @@ function DriverSchedule() {
         <label className="flex items-center gap-2 text-sm">
           <Checkbox checked={hideDest} onCheckedChange={(c) => setHideDest(!!c)} />
           去程目的地上車再講
-          <span className="text-xs text-muted-foreground">（機場、高鐵、車站照樣先講）</span>
+          <span className="text-xs text-muted-foreground">（來回的回程寫「去程下車處」；機場、高鐵、司機自己的事照樣寫）</span>
         </label>
         <label className="flex items-center gap-2 text-sm">
           <Checkbox checked={onlyMine} onCheckedChange={(c) => setOnlyMine(!!c)} />
@@ -273,7 +274,7 @@ function DriverSchedule() {
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            {rangeLabel}，共 {legs.length} 趟　<span className="text-xs">點一趟可以直接修改；「傳這趟」只給接人時間與地點，目的地上車再講（機場、高鐵例外）</span>
+            {rangeLabel}，共 {legs.length} 趟　<span className="text-xs">點一趟可以直接修改；「傳這趟」只給接人時間與地點，目的地上車再講（機場、高鐵、司機自己的事例外）；電腦上按是複製，再貼到 LINE</span>
           </p>
           {groups.map((g) => (
             <section key={g.day}>
@@ -307,7 +308,7 @@ function DriverSchedule() {
                     <button
                       type="button"
                       onClick={() => forward(l)}
-                      title={`傳這一趟給司機：${legForwardText(l)}`}
+                      title={`複製這一趟給司機（手機會開 LINE 分享）：${legForwardText(l)}`}
                       className="flex shrink-0 items-center gap-1 border-l px-3 text-xs text-primary transition hover:bg-accent"
                     >
                       <Send className="size-4" />
