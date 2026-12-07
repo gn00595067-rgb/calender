@@ -83,6 +83,8 @@ function DriverSchedule() {
   const [showTitle, setShowTitle] = useState(false);
   // 只看自己登錄的（Elsa 12/3：Phoenix 要看她排了哪些需要司機的小孩行程）
   const [onlyMine, setOnlyMine] = useState(false);
+  // Peggy 車上守則：目的地上車再講（機場、高鐵例外）；預設照守則
+  const [hideDest, setHideDest] = useState(true);
   // 推播「這趟可以傳給司機了」點進來：網址帶 ?leg=，那一趟標出來並捲過去
   const focusLeg = useSearchParams().get("leg");
 
@@ -119,7 +121,7 @@ function DriverSchedule() {
   const rangeLabel = `${dayLabel(startIso)}～${dayLabel(
     new Date(new Date(endIso).getTime() - 1).toISOString(),
   )}`;
-  const text = driverScheduleText(legs, rangeLabel, showTitle);
+  const text = driverScheduleText(legs, rangeLabel, showTitle, hideDest);
 
   const copy = async () => {
     try {
@@ -235,6 +237,11 @@ function DriverSchedule() {
           <span className="text-xs text-muted-foreground">（不想讓司機知道內容時可關掉）</span>
         </label>
         <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={hideDest} onCheckedChange={(c) => setHideDest(!!c)} />
+          去程目的地上車再講
+          <span className="text-xs text-muted-foreground">（機場、高鐵、車站照樣先講）</span>
+        </label>
+        <label className="flex items-center gap-2 text-sm">
           <Checkbox checked={onlyMine} onCheckedChange={(c) => setOnlyMine(!!c)} />
           只看我登錄的
         </label>
@@ -295,7 +302,7 @@ function DriverSchedule() {
                       }}
                       className="min-w-0 flex-1 px-3 py-2 text-left text-sm transition hover:bg-accent touch:py-3"
                     >
-                      {legLine(l, showTitle)}
+                      {legLine(l, showTitle, hideDest)}
                     </button>
                     <button
                       type="button"

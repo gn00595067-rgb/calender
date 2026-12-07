@@ -800,6 +800,14 @@ export function EventModal({
       toast.error("結束時間不可早於開始時間");
       return;
     }
+    // 存檔前檢查（Elsa 12/4：勾了司機卻漏填地點，到司機頁才發現）：多站路線寫在備註也算
+    if (v.driverEnabled && !v.location.trim() && !v.driverNote.trim()) {
+      toast.error("需要司機接送，但「地點」沒填，司機不知道要去哪", {
+        description: "請填地點；路線有好幾站的話，寫在「給司機的備註」也可以。",
+      });
+      document.getElementById("ev-location")?.focus();
+      return;
+    }
     setChecking(true);
     let found: CalEvent[] = [];
     try {
@@ -2273,11 +2281,11 @@ function DriverPreview({
       )}
       <div className="space-y-1 border-t pt-2">
         <p className="text-xs font-medium text-muted-foreground">
-          司機行程頁會顯示（不含行程名稱）
+          司機會收到（不含行程名稱；去程目的地上車再講）
         </p>
         {legs.map((l) => (
           <p key={l.kind} className="rounded bg-background px-2 py-1">
-            {legLine(l, false)}
+            {legLine(l, false, true)}
           </p>
         ))}
         <p className="text-xs text-muted-foreground">

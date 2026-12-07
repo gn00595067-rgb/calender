@@ -134,12 +134,24 @@ export function groupLegsByDay(legs: DriverLeg[]): { day: string; label: string;
   return groups;
 }
 
-/** 一趟的單行文字：「08:30 去程｜家 → 台北醫院｜小明｜回診｜備註」 */
-export function legLine(l: DriverLeg, showTitle: boolean): string {
+/** 長途／機場／高鐵：司機要先估車程，目的地提前講（Peggy 車上守則的例外） */
+const TELL_AHEAD = /機場|航廈|高鐵|車站|台鐵/;
+
+/** 去程目的地要不要先告訴司機（守則：上車再講，長途例外） */
+export function tellDestAhead(to: string): boolean {
+  return TELL_AHEAD.test(to);
+}
+
+/**
+ * 一趟的單行文字：「08:30 去程｜家 → 台北醫院｜小明｜回診｜備註」。
+ * hideDest：照車上守則，去程目的地寫「上車再講」（機場、高鐵例外）。
+ */
+export function legLine(l: DriverLeg, showTitle: boolean, hideDest = false): string {
   const time = l.allDay ? "整日" : D.time(l.at);
+  const to = hideDest && l.kind === "to" && !tellDestAhead(l.to) ? "（上車再講）" : l.to;
   const parts = [
     `${time} ${l.kind === "to" ? "去程" : "回程"}`,
-    `${l.from} → ${l.to}`,
+    `${l.from} → ${to}`,
     l.passengers,
   ];
   if (showTitle) parts.push(l.title);
@@ -152,17 +164,15 @@ export function driverScheduleText(
   legs: DriverLeg[],
   rangeLabel: string,
   showTitle: boolean,
+  hideDest = false,
 ): string {
   const groups = groupLegsByDay(legs);
   if (groups.length === 0) return `【司機行程】${rangeLabel}\n\n這段期間沒有需要接送的行程。`;
   const body = groups
-    .map((g) => [g.label, ...g.legs.map((l) => legLine(l, showTitle))].join("\n"))
+    .map((g) => [g.label, ...g.legs.map((l) => legLine(l, showTitle, hideDest))].join("\n"))
     .join("\n\n");
   return `【司機行程】${rangeLabel}\n\n${body}`;
 }
-
-/** 長途／機場／高鐵：司機要先估車程，目的地提前講（Peggy 車上守則的例外） */
-const TELL_AHEAD = /機場|航廈|高鐵|車站|台鐵/;
 
 /**
  * 一趟「直接轉給司機」的一句話（Peggy 12/7：時間到前一趟一趟傳，不用二次加工）。
@@ -173,7 +183,7 @@ export function legForwardText(l: DriverLeg): string {
   const when = `${dayLabel(l.at)} ${l.allDay ? "整日" : D.time(l.at)}`;
   const who = l.passengers === "本人" ? "" : l.passengers;
   if (l.kind === "to") {
-    const ahead = TELL_AHEAD.test(l.to) ? `，要去${l.to}` : "";
+    const ahead = tellDestAhead(l.to) ? `，要去${l.to}` : "";
     return `${when} 到${l.from}接${who || "人"}${ahead}`;
   }
   return `${when} 到${l.from}接${who || "人"}回${l.to}`;
