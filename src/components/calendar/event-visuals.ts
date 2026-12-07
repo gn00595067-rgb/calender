@@ -56,6 +56,19 @@ export function displayTitle(title: string, startHHmm: string): string {
   return rest || title;
 }
 
+/** 「貼上訊息」建的準備事項標題開頭（paste-message-dialog） */
+const PREP_PREFIX = "準備：";
+
+/**
+ * 小格子裡的準備事項：拿掉「準備：」改用圖示，內容才擠得進手機月曆的兩三行
+ * （同事 12/7：月曆只看得到「準備：收到…」，要點進去才知道準備什麼）。
+ */
+export function splitPrepTitle(title: string): { prep: boolean; text: string } {
+  return title.startsWith(PREP_PREFIX)
+    ? { prep: true, text: title.slice(PREP_PREFIX.length).trim() || title }
+    : { prep: false, text: title };
+}
+
 /** 去掉標題開頭的時間（「0730-0900小游」→「小游」）；位置已代表時間，色塊只放內容 */
 export function stripLeadingTime(title: string): string {
   // 「0730」「07:30」「0730-0900」「17-22」；時、分要合理，避免把「2026計畫」當時間

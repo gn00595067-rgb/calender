@@ -1,9 +1,9 @@
 "use client";
 
-import { Star, MessageSquare, Car } from "lucide-react";
+import { Star, MessageSquare, Car, ClipboardCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { D, twd } from "@/lib/date";
-import { eventStyle, chipStyle, displayTitle, proposalStyle } from "./event-visuals";
+import { eventStyle, chipStyle, displayTitle, proposalStyle, splitPrepTitle } from "./event-visuals";
 import { useAppData } from "@/components/app/app-data";
 import { can } from "@/lib/permissions";
 import type { CalEvent } from "@/lib/client/events";
@@ -171,9 +171,13 @@ export function MonthChip({
   onClick?: () => void;
 }) {
   const unread = useUnreadDot(event);
+  const { prep, text } = splitPrepTitle(
+    event.all_day ? event.title : displayTitle(event.title, D.time(event.starts_at)),
+  );
   return (
     <button
       type="button"
+      title={event.title}
       onClick={(e) => {
         e.stopPropagation();
         onClick?.();
@@ -191,8 +195,11 @@ export function MonthChip({
           {D.time(event.starts_at)}
         </span>
       )}
-      <span className="truncate max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:break-all">
-        {event.all_day ? event.title : displayTitle(event.title, D.time(event.starts_at))}
+      {prep && (
+        <ClipboardCheck className="size-3 shrink-0 max-sm:mt-px" style={{ color }} aria-label="準備事項" />
+      )}
+      <span className="truncate max-sm:line-clamp-3 max-sm:whitespace-normal max-sm:break-all">
+        {text}
       </span>
       {event.driver && (
         <Car className="size-3 shrink-0 text-muted-foreground max-sm:hidden" aria-label="需要司機" />

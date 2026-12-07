@@ -7,9 +7,9 @@ import { zoned, layoutDay } from "@/lib/calendar-utils";
 import { cn } from "@/lib/utils";
 import { D } from "@/lib/date";
 import { eventSegmentOnDay } from "@/lib/availability";
-import { eventStyle, chipStyle, displayTitle, proposalStyle } from "./event-visuals";
+import { eventStyle, chipStyle, displayTitle, proposalStyle, splitPrepTitle } from "./event-visuals";
 import { useNarrow } from "@/lib/client/use-narrow";
-import { Plus, Star } from "lucide-react";
+import { ClipboardCheck, Plus, Star } from "lucide-react";
 import type { CalEvent } from "@/lib/client/events";
 
 const HOUR_HEIGHT = 48;
@@ -305,7 +305,9 @@ export function TimeGridView({
                           isSingle && "text-sm",
                         )}
                       >
-                        {isCont ? event.title : displayTitle(event.title, D.time(event.starts_at))}
+                        <PrepTitle
+                          title={isCont ? event.title : displayTitle(event.title, D.time(event.starts_at))}
+                        />
                       </div>
                       {height > 44 && event.location && (
                         <div className="truncate text-[10px] text-muted-foreground">
@@ -484,12 +486,24 @@ function AllDayRow({
                   !isSingle && "max-sm:px-0.5 max-sm:text-[10px]!",
                 )}
               >
-                {ev.title}
+                <PrepTitle title={ev.title} />
               </button>
             ))}
           </div>
         );
       })}
     </div>
+  );
+}
+
+/** 準備事項：「準備：」換成圖示，窄欄裡先看到內容（同事 12/7 回饋） */
+function PrepTitle({ title }: { title: string }) {
+  const { prep, text } = splitPrepTitle(title);
+  if (!prep) return <>{title}</>;
+  return (
+    <>
+      <ClipboardCheck className="mr-0.5 inline size-3 -translate-y-px" aria-label="準備事項" />
+      {text}
+    </>
   );
 }
