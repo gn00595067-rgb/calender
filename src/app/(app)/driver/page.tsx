@@ -1,13 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { EventModal } from "@/components/calendar/event-modal";
 import { EventDetailDialog } from "@/components/calendar/event-detail-dialog";
 import { can } from "@/lib/permissions";
 import type { CalEvent } from "@/lib/client/events";
 import { toast } from "sonner";
-import { Car, Copy, Printer } from "lucide-react";
+import { Car, Copy, Printer, Send } from "lucide-react";
 import { PageHeader } from "@/components/app/page-header";
 import { EmptyState, ListSkeleton } from "@/components/app/states";
 import { Button } from "@/components/ui/button";
@@ -27,7 +28,10 @@ import {
   driverLegs,
   driverScheduleText,
   groupLegsByDay,
+  legForwardText,
+  legKey,
   legLine,
+  type DriverLeg,
 } from "@/lib/driver";
 import { cn } from "@/lib/utils";
 
@@ -58,6 +62,14 @@ function monthEndStr(ds: string): string {
  * 一鍵複製貼到 LINE，或列印／存 PDF 給司機。
  */
 export default function DriverSchedulePage() {
+  return (
+    <Suspense fallback={<ListSkeleton rows={4} />}>
+      <DriverSchedule />
+    </Suspense>
+  );
+}
+
+function DriverSchedule() {
   const { calendars, me, calendarById } = useAppData();
   // 點一趟直接改那筆行程（Elsa 12/4：不用再切到行事曆找）；沒權限改的只看詳情
   const [editing, setEditing] = useState<CalEvent | null>(null);
@@ -71,6 +83,8 @@ export default function DriverSchedulePage() {
   const [showTitle, setShowTitle] = useState(false);
   // 只看自己登錄的（Elsa 12/3：Phoenix 要看她排了哪些需要司機的小孩行程）
   const [onlyMine, setOnlyMine] = useState(false);
+  // 推播「這趟可以傳給司機了」點進來：網址帶 ?leg=，那一趟標出來並捲過去
+  const focusLeg = useSearchParams().get("leg");
 
   const { start, end } = useMemo(() => {
     if (preset === "7") return { start: today, end: addDaysStr(today, 6) };
@@ -113,6 +127,26 @@ export default function DriverSchedulePage() {
       toast.success("已複製，可直接貼到 LINE 給司機");
     } catch {
       toast.error("複製失敗，請改用列印或手動選取文字");
+    }
+  };
+
+  // 一趟一趟傳（Peggy 12/7）：手機直接開分享（選 LINE），不支援就複製
+  const forward = async (l: DriverLeg) => {
+    const t = legForwardText(l);
+    try {
+      if (navigator.share) {
+        await navigator.share({ text: t });
+        return;
+      }
+    } catch (e) {
+      // 使用者自己取消分享，不用再複製
+      if (e instanceof DOMException && e.name === "AbortError") return;
+    }
+    try {
+      await navigator.clipboard.writeText(t);
+      toast.success("已複製，可直接貼到 LINE 給司機", { description: t });
+    } catch {
+      toast.error("複製失敗，請手動選取文字", { description: t });
     }
   };
 
@@ -206,6 +240,21 @@ export default function DriverSchedulePage() {
         </label>
       </div>
 
+      {(() => {
+        const l = legs.find((x) => legKey(x) === focusLeg);
+        if (!l) return null;
+        return (
+          <div className="mb-4 space-y-2 rounded-xl border-2 border-primary bg-primary/5 p-3">
+            <p className="text-xs text-muted-foreground">這一趟要傳給司機的內容：</p>
+            <p className="text-base font-medium">{legForwardText(l)}</p>
+            <Button className="w-full" onClick={() => forward(l)}>
+              <Send className="size-4" />
+              傳給司機（LINE）
+            </Button>
+          </div>
+        );
+      })()}
+
       {isLoading ? (
         <ListSkeleton rows={4} />
       ) : groups.length === 0 ? (
@@ -217,14 +266,23 @@ export default function DriverSchedulePage() {
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            {rangeLabel}，共 {legs.length} 趟　<span className="text-xs">點一趟可以直接修改</span>
+            {rangeLabel}，共 {legs.length} 趟　<span className="text-xs">點一趟可以直接修改；「傳這趟」只給接人時間與地點，目的地上車再講（機場、高鐵例外）</span>
           </p>
           {groups.map((g) => (
             <section key={g.day}>
               <h2 className="mb-1.5 text-sm font-semibold">{g.label}</h2>
               <ul className="divide-y rounded-xl border bg-card">
                 {g.legs.map((l) => (
-                  <li key={`${l.eventId}-${l.kind}`}>
+                  <li
+                    key={legKey(l)}
+                    ref={(el) => {
+                      if (el && focusLeg === legKey(l)) el.scrollIntoView({ block: "center" });
+                    }}
+                    className={cn(
+                      "flex items-stretch",
+                      focusLeg === legKey(l) && "bg-primary/10 ring-2 ring-primary ring-inset",
+                    )}
+                  >
                     <button
                       type="button"
                       title="點一下修改這筆行程"
@@ -235,9 +293,18 @@ export default function DriverSchedulePage() {
                         if (can.editEvent(role)) setEditing(ev);
                         else setDetail(ev);
                       }}
-                      className="w-full px-3 py-2 text-left text-sm transition hover:bg-accent touch:py-3"
+                      className="min-w-0 flex-1 px-3 py-2 text-left text-sm transition hover:bg-accent touch:py-3"
                     >
                       {legLine(l, showTitle)}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => forward(l)}
+                      title={`傳這一趟給司機：${legForwardText(l)}`}
+                      className="flex shrink-0 items-center gap-1 border-l px-3 text-xs text-primary transition hover:bg-accent"
+                    >
+                      <Send className="size-4" />
+                      傳這趟
                     </button>
                   </li>
                 ))}

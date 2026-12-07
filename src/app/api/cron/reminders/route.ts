@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { pushConfigured, sendPushToUser } from "@/lib/push";
+import { driverFromRow, driverLegs, legForwardText, legKey } from "@/lib/driver";
 
 /**
  * 行程提醒（由排程每分鐘呼叫；Supabase pg_cron，見 docs/specs/手機推播提醒.md）。
@@ -164,7 +165,8 @@ export async function GET(req: Request) {
     sent += await sendDueEmails(sb, slot, due, resendKey, from);
   }
   const overdue = await remindOverdueProposals(sb, now);
-  return NextResponse.json({ sent, due: dueCount, pushed, overdue });
+  const driverForward = await pushDriverForwards(sb, now);
+  return NextResponse.json({ sent, due: dueCount, pushed, overdue, driverForward });
 }
 
 /**
@@ -211,6 +213,89 @@ async function remindOverdueProposals(sb: SupabaseClient, now: Date): Promise<nu
     }
     await sb.from("event_proposals").update({ reminded_at: now.toISOString() }).eq("id", p.id);
     n++;
+  }
+  return n;
+}
+
+/** 上車前多久推「可以傳給司機了」 */
+const FORWARD_AHEAD_MS = 2 * 3600_000;
+
+/**
+ * 每一趟車上車前 2 小時，推播給行事曆擁有者：內容就是可直接轉給司機的一句話，
+ * 點開到司機行程頁那一趟按「傳給司機」（Peggy 12/7：不用整張表、也不用二次加工）。
+ * 不套用 notForOwner：外佣、雅雲的接送也要由擁有者轉給司機。0043 未套用 → 查詢失敗，略過。
+ * spec：docs/specs/司機-一趟一趟傳.md
+ */
+async function pushDriverForwards(sb: SupabaseClient, now: Date): Promise<number> {
+  if (!pushConfigured()) return 0;
+  // 去程上車＝開始 − 提早（最多 120 分），所以開始在 4 小時內都可能到點
+  const { data, error } = await sb
+    .from("events")
+    .select(
+      "id, title, location, starts_at, ends_at, all_day, calendar_id, needs_driver, driver_trip, driver_pickup_minutes, driver_pickup_location, driver_dropoff_location, driver_note, driver_passenger, driver_to_push_sent_at, driver_from_push_sent_at",
+    )
+    .eq("needs_driver", true)
+    .eq("all_day", false)
+    .gte("ends_at", now.toISOString())
+    .lte("starts_at", new Date(now.getTime() + FORWARD_AHEAD_MS + 120 * 60_000).toISOString());
+  if (error) {
+    console.error("[cron/reminders] driver forward", error.message);
+    return 0;
+  }
+  const rows = (data ?? []) as Record<string, unknown>[];
+  if (rows.length === 0) return 0;
+
+  const ids = rows.map((r) => r.id as string);
+  const { data: subs } = await sb
+    .from("event_contacts")
+    .select("event_id, contacts(name)")
+    .eq("role", "subject")
+    .in("event_id", ids);
+  const namesOf = new Map<string, string[]>();
+  for (const s of (subs ?? []) as unknown as { event_id: string; contacts: { name: string } | null }[]) {
+    if (s.contacts?.name) namesOf.set(s.event_id, [...(namesOf.get(s.event_id) ?? []), s.contacts.name]);
+  }
+  const { data: cals } = await sb
+    .from("calendars")
+    .select("id, owner_id")
+    .in("id", [...new Set(rows.map((r) => r.calendar_id as string))]);
+  const ownerByCal = new Map((cals ?? []).map((c) => [c.id, c.owner_id as string]));
+
+  let n = 0;
+  for (const r of rows) {
+    const legs = driverLegs({
+      id: r.id as string,
+      title: r.title as string,
+      location: (r.location as string | null) ?? null,
+      starts_at: r.starts_at as string,
+      ends_at: r.ends_at as string,
+      all_day: false,
+      subjectNames: namesOf.get(r.id as string) ?? [],
+      driver: driverFromRow(r as Parameters<typeof driverFromRow>[0]),
+    });
+    for (const l of legs) {
+      const col = l.kind === "to" ? "driver_to_push_sent_at" : "driver_from_push_sent_at";
+      if (r[col]) continue;
+      const at = new Date(l.at).getTime();
+      if (at - now.getTime() > FORWARD_AHEAD_MS) continue;
+      // 上車時間已過（例如剛補登的行程）：不推，直接標記
+      if (at > now.getTime()) {
+        const owner = ownerByCal.get(r.calendar_id as string);
+        if (owner) {
+          try {
+            n += await sendPushToUser(sb, owner, {
+              title: `🚗 可以傳給司機了（${l.kind === "to" ? "去程" : "回程"}）`,
+              body: legForwardText(l),
+              tag: `driver-${legKey(l)}`,
+              url: `/driver?leg=${legKey(l)}`,
+            });
+          } catch (err) {
+            console.error("[driver forward push]", err);
+          }
+        }
+      }
+      await sb.from("events").update({ [col]: now.toISOString() }).eq("id", r.id as string);
+    }
   }
   return n;
 }

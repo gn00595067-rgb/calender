@@ -160,3 +160,26 @@ export function driverScheduleText(
     .join("\n\n");
   return `【司機行程】${rangeLabel}\n\n${body}`;
 }
+
+/** 長途／機場／高鐵：司機要先估車程，目的地提前講（Peggy 車上守則的例外） */
+const TELL_AHEAD = /機場|航廈|高鐵|車站|台鐵/;
+
+/**
+ * 一趟「直接轉給司機」的一句話（Peggy 12/7：時間到前一趟一趟傳，不用二次加工）。
+ * 照車上守則：去程只說幾點到哪接人，目的地上車再講（長途／機場例外）；回程說幾點到哪接、回哪。
+ * 不含行程名稱與備註（備註可能寫了要去辦什麼）。
+ */
+export function legForwardText(l: DriverLeg): string {
+  const when = `${dayLabel(l.at)} ${l.allDay ? "整日" : D.time(l.at)}`;
+  const who = l.passengers === "本人" ? "" : l.passengers;
+  if (l.kind === "to") {
+    const ahead = TELL_AHEAD.test(l.to) ? `，要去${l.to}` : "";
+    return `${when} 到${l.from}接${who || "人"}${ahead}`;
+  }
+  return `${when} 到${l.from}接${who || "人"}回${l.to}`;
+}
+
+/** 一趟的代號（網址帶這個直接打開那一趟） */
+export function legKey(l: Pick<DriverLeg, "eventId" | "kind">): string {
+  return `${l.eventId}-${l.kind}`;
+}

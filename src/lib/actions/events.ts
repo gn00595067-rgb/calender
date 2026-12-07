@@ -668,6 +668,8 @@ export async function updateEventAction(
     // 車程／該出門了（0027）；時間改了也要重新推「該出門了」
     warning = (await writeTravel(supabase, targetIds, d.travel)) ?? warning;
     warning = (await writeLessonMode(supabase, targetIds, d.lessonMode)) ?? warning;
+    // 時間或接送改了 →「可以傳給司機了」重新推（0043；未套用時失敗不影響）
+    await supabase.from("events").update(DRIVER_PUSH_RESET).in("id", targetIds);
     if (d.travel === undefined) {
       await supabase.from("events").update({ leave_push_sent_at: null }).in("id", targetIds);
     }
@@ -891,6 +893,9 @@ export type QuickSnapshot = {
   location: string | null;
 }[];
 
+/** 「這趟可以傳給司機了」推播旗標（0043） */
+const DRIVER_PUSH_RESET = { driver_to_push_sent_at: null, driver_from_push_sent_at: null };
+
 /** 改了時間的行程：提醒、該出門了重新評估（旗標欄位在 0016／0022／0027，未套用時失敗不影響） */
 async function resetTimeFlags(supabase: Supa, ids: string[]) {
   await supabase.from("events").update({ reminder_email_sent_at: null }).in("id", ids);
@@ -898,6 +903,7 @@ async function resetTimeFlags(supabase: Supa, ids: string[]) {
   await supabase.from("events").update({ reminder_push_sent_at: null }).in("id", ids);
   await supabase.from("events").update({ reminder2_push_sent_at: null }).in("id", ids);
   await supabase.from("events").update({ leave_push_sent_at: null }).in("id", ids);
+  await supabase.from("events").update(DRIVER_PUSH_RESET).in("id", ids);
 }
 
 /** 費用的發生日跟著行程日期；家庭老師代記的費用依新時長重算 */
