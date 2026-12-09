@@ -8,7 +8,8 @@ import { EventDetailDialog } from "@/components/calendar/event-detail-dialog";
 import { can } from "@/lib/permissions";
 import type { CalEvent } from "@/lib/client/events";
 import { toast } from "sonner";
-import { Car, Copy, Printer, Share2 } from "lucide-react";
+import { Car, Copy, MessageCircle, Printer } from "lucide-react";
+import { lineShareUrl } from "@/lib/driver-notices";
 import { useCoarsePointer } from "@/lib/client/use-coarse-pointer";
 import { PageHeader } from "@/components/app/page-header";
 import { EmptyState, ListSkeleton } from "@/components/app/states";
@@ -88,9 +89,8 @@ function DriverSchedule() {
   const [hideDest, setHideDest] = useState(true);
   // 推播「這趟可以傳給司機了」點進來：網址帶 ?leg=，那一趟標出來並捲過去
   const focusLeg = useSearchParams().get("leg");
-  // 手機開分享選單、電腦複製；按鈕字照實寫，不要讓人以為按了就直接送到司機（12/7 回饋）
+  // 手機直接開 LINE 選司機（12/9：比分享選單少一步）、電腦複製；按鈕字照實寫，不要讓人以為按了就直接送到司機（12/7 回饋）
   const touch = useCoarsePointer();
-  const canShare = touch && typeof navigator !== "undefined" && !!navigator.share;
 
   const { start, end } = useMemo(() => {
     if (preset === "7") return { start: today, end: addDaysStr(today, 6) };
@@ -136,19 +136,9 @@ function DriverSchedule() {
     }
   };
 
-  // 一趟一趟傳（Peggy 12/7）：手機開分享選單選 LINE；電腦直接複製
-  // （秘書 12/7：電腦的分享選單只有 mail，沒有 LINE）
+  // 一趟一趟傳（Peggy 12/7）：電腦直接複製（秘書 12/7：電腦的分享選單只有 mail，沒有 LINE）；手機走 LINE 連結
   const forward = async (l: DriverLeg) => {
     const t = legForwardText(l);
-    try {
-      if (canShare) {
-        await navigator.share({ text: t });
-        return;
-      }
-    } catch (e) {
-      // 使用者自己取消分享，不用再複製
-      if (e instanceof DOMException && e.name === "AbortError") return;
-    }
     try {
       await navigator.clipboard.writeText(t);
       toast.success("已複製，還沒送出：請到 LINE 貼給司機", { description: t });
@@ -259,13 +249,22 @@ function DriverSchedule() {
           <div className="mb-4 space-y-2 rounded-xl border-2 border-primary bg-primary/5 p-3">
             <p className="text-xs text-muted-foreground">這一趟要給司機的內容：</p>
             <p className="text-base font-medium">{legForwardText(l)}</p>
-            <Button className="w-full" onClick={() => forward(l)}>
-              {canShare ? <Share2 className="size-4" /> : <Copy className="size-4" />}
-              {canShare ? "分享…（選 LINE、選司機）" : "複製這段文字"}
-            </Button>
+            {touch ? (
+              <Button asChild className="w-full bg-[#06C755] text-white hover:bg-[#05b34c]">
+                <a href={lineShareUrl(legForwardText(l))} target="_blank" rel="noopener noreferrer">
+                  <MessageCircle className="size-4" />
+                  用 LINE 傳（選司機）
+                </a>
+              </Button>
+            ) : (
+              <Button className="w-full" onClick={() => forward(l)}>
+                <Copy className="size-4" />
+                複製這段文字
+              </Button>
+            )}
             <p className="text-xs text-muted-foreground">
-              {canShare
-                ? "按了會跳出分享選單，要自己選 LINE 和司機、再按送出；系統不會直接傳給司機。"
+              {touch
+                ? "按了會打開 LINE，要自己選司機、再按送出；系統不會直接傳給司機。"
                 : "按了只會複製，不會送出；請到 LINE 貼給司機。"}
             </p>
           </div>
@@ -283,7 +282,7 @@ function DriverSchedule() {
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            {rangeLabel}，共 {legs.length} 趟　<span className="text-xs">點一趟可以直接修改；右邊「{canShare ? "分享" : "複製"}」是給司機的一句話：只有接人時間與地點，目的地上車再講（機場、高鐵、司機自己的事例外）；不會自動送出</span>
+            {rangeLabel}，共 {legs.length} 趟　<span className="text-xs">點一趟可以直接修改；右邊「{touch ? "LINE" : "複製"}」是給司機的一句話：只有接人時間與地點，目的地上車再講（機場、高鐵、司機自己的事例外）；不會自動送出</span>
           </p>
           {groups.map((g) => (
             <section key={g.day}>
@@ -314,15 +313,28 @@ function DriverSchedule() {
                     >
                       {legLine(l, showTitle, hideDest)}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => forward(l)}
-                      title={`${canShare ? "分享" : "複製"}這一趟：${legForwardText(l)}`}
-                      className="flex shrink-0 items-center gap-1 border-l px-3 text-xs text-primary transition hover:bg-accent"
-                    >
-                      {canShare ? <Share2 className="size-4" /> : <Copy className="size-4" />}
-                      {canShare ? "分享" : "複製"}
-                    </button>
+                    {touch ? (
+                      <a
+                        href={lineShareUrl(legForwardText(l))}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`用 LINE 傳這一趟：${legForwardText(l)}`}
+                        className="flex shrink-0 items-center gap-1 border-l px-3 text-xs font-medium text-[#06C755] transition hover:bg-accent"
+                      >
+                        <MessageCircle className="size-4" />
+                        LINE
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => forward(l)}
+                        title={`複製這一趟：${legForwardText(l)}`}
+                        className="flex shrink-0 items-center gap-1 border-l px-3 text-xs text-primary transition hover:bg-accent"
+                      >
+                        <Copy className="size-4" />
+                        複製
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>

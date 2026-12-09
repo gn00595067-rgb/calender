@@ -31,6 +31,7 @@ import {
 } from "@/lib/driver-import";
 import { attachDriverTripAction, createEventAction } from "@/lib/actions/events";
 import { cn } from "@/lib/utils";
+import { DriverNotices, fetchNotices, type NoticesResult } from "@/components/driver/driver-notices";
 
 /** 預覽的一列（可改） */
 interface Row {
@@ -96,16 +97,36 @@ export function PasteTripsDialog({ onSaved }: { onSaved?: (date: string) => void
   const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [events, setEvents] = useState<DayEvent[]>([]);
+  // 通知相關的人（Peggy 12/9）：跟整理同時跑；存完後留在畫面上讓她一個一個傳
+  const [notices, setNotices] = useState<NoticesResult | string | null>(null);
+  const [noticesLoading, setNoticesLoading] = useState(false);
+  const [savedCount, setSavedCount] = useState<number | null>(null);
 
   if (editable.length === 0) return null;
 
   const reset = () => {
     setRows(null);
     setEvents([]);
+    setNotices(null);
+    setSavedCount(null);
+  };
+
+  const loadNotices = async () => {
+    setNoticesLoading(true);
+    setNotices(await fetchNotices(date, text));
+    setNoticesLoading(false);
+  };
+
+  const finish = () => {
+    setOpen(false);
+    setText("");
+    reset();
+    onSaved?.(date);
   };
 
   const parse = async () => {
     setLoading(true);
+    void loadNotices();
     try {
       const res = await fetch("/api/driver/parse-trips", {
         method: "POST",
@@ -229,10 +250,8 @@ export function PasteTripsDialog({ onSaved }: { onSaved?: (date: string) => void
       toast.error(`存好 ${ok} 筆，${failed.length} 筆沒存到`, { description: failed.join("\n") });
     } else {
       toast.success(`已存入 ${ok} 筆，司機頁已更新`);
-      setOpen(false);
-      setText("");
-      reset();
-      onSaved?.(date);
+      // 不關掉：接著通知相關的人
+      setSavedCount(ok);
     }
   };
 
@@ -242,16 +261,34 @@ export function PasteTripsDialog({ onSaved }: { onSaved?: (date: string) => void
         <ClipboardPaste className="size-4" />
         貼上清單
       </Button>
-      <Dialog open={open} onOpenChange={(o) => !saving && setOpen(o)}>
+      <Dialog
+        open={open}
+        onOpenChange={(o) => {
+          if (saving) return;
+          if (!o && savedCount !== null) finish();
+          else setOpen(o);
+        }}
+      >
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>貼上接送清單</DialogTitle>
             <DialogDescription>
-              把平常在 LINE 打給司機的清單貼進來，系統整理成每一趟；本來就在行事曆上的行程會直接補上接送。
+              把平常在 LINE 打給司機的清單或一段話貼進來，系統整理成每一趟；本來就在行事曆上的行程會直接補上接送。
+              也會替阿姨、會計等要配合的人各寫好一段通知。
             </DialogDescription>
           </DialogHeader>
 
-          {!rows ? (
+          {savedCount !== null ? (
+            <div className="space-y-3">
+              <p className="text-sm">
+                已存入 {savedCount} 趟，司機頁已更新。接著把下面的話傳給相關的人：
+              </p>
+              <DriverNotices result={notices} loading={noticesLoading} onRetry={loadNotices} />
+              <DialogFooter>
+                <Button onClick={finish}>完成，回司機頁</Button>
+              </DialogFooter>
+            </div>
+          ) : !rows ? (
             <div className="space-y-3">
               <div className="space-y-1.5">
                 <Label className="text-xs">哪一天</Label>
@@ -459,6 +496,8 @@ export function PasteTripsDialog({ onSaved }: { onSaved?: (date: string) => void
                   )}
                 </div>
               ))}
+
+              <DriverNotices result={notices} loading={noticesLoading} onRetry={loadNotices} />
 
               <DialogFooter className="gap-2">
                 <Button variant="outline" onClick={reset} disabled={saving}>
