@@ -1,4 +1,4 @@
-import { CONFLICT_COLOR } from "@/lib/constants";
+import { CONFLICT_COLOR, PREP_PREFIX } from "@/lib/constants";
 import type { CSSProperties } from "react";
 
 export function hexToRgba(hex: string, alpha: number): string {
@@ -55,9 +55,6 @@ export function displayTitle(title: string, startHHmm: string): string {
   const rest = title.slice(m[0].length).replace(/^[\s\-–~～、,，]+/, "");
   return rest || title;
 }
-
-/** 「貼上訊息」建的準備事項標題開頭（paste-message-dialog） */
-const PREP_PREFIX = "準備：";
 
 /**
  * 小格子裡的準備事項：拿掉「準備：」改用圖示，內容才擠得進手機月曆的兩三行

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { format, differenceInCalendarDays } from "date-fns";
-import { AlertTriangle, CalendarClock, Star, Plus, Filter } from "lucide-react";
+import { CalendarClock, Star, Plus, Filter } from "lucide-react";
 import { PageHeader } from "@/components/app/page-header";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/app/states";
@@ -15,6 +15,7 @@ import { can } from "@/lib/permissions";
 import { useCalendarEvents, type CalEvent } from "@/lib/client/events";
 import { useFinanceInRange, summarize } from "@/lib/client/finance";
 import { conflictIds, zoned } from "@/lib/calendar-utils";
+import { ConflictBadge } from "@/components/calendar/conflict-badge";
 import {
   taipeiDateStartUtcISO,
   taipeiDateEndExclusiveUtcISO,
@@ -161,11 +162,6 @@ export function DigestView() {
   const anyFinanceVisible = calendars.some(
     (c) => visibleIds.has(c.id) && can.viewFinance(c.effectiveRole),
   );
-
-  const jumpToConflict = () => {
-    const first = shownEvents.find((e) => conflicts.has(e.id));
-    if (first) setDetail(first);
-  };
 
   const body = () => {
     if (shownEvents.length === 0)
@@ -315,17 +311,7 @@ export function DigestView() {
               {calendar.name} <span className="font-semibold">{count}</span>
             </Pill>
           ))}
-          {conflicts.size > 0 && (
-            <button
-              type="button"
-              onClick={jumpToConflict}
-              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-sm font-medium text-white"
-              style={{ backgroundColor: CONFLICT_COLOR }}
-            >
-              <AlertTriangle className="size-3.5" />
-              {conflicts.size} 筆衝突
-            </button>
-          )}
+          <ConflictBadge events={shownEvents} onSelect={setDetail} size="md" />
           {anyFinanceVisible && finance.length > 0 && (
             <>
               <Pill>支出 <span className="font-semibold">{twd(financeSummary.expense)}</span></Pill>

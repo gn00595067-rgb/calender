@@ -9,6 +9,9 @@ export const TIME_ZONE = "Asia/Taipei";
 export const LOCALE = "zh-TW";
 export const CURRENCY = "TWD";
 
+/** 「貼上訊息」建的準備事項標題開頭（paste-message-dialog）；準備事項不佔時段，不算衝突 */
+export const PREP_PREFIX = "準備：";
+
 /** 登入頁「記住帳號密碼」在瀏覽器保存帳密的 localStorage key */
 export const REMEMBER_KEY = "execcal.remember";
 

@@ -55,6 +55,7 @@ import {
   REMINDER_OPTIONS,
   DEFAULT_REMINDER_MINUTES,
   DEFAULT_REMINDER2_MINUTES,
+  PREP_PREFIX,
   type PaymentMethod,
 } from "@/lib/constants";
 import {
@@ -760,7 +761,8 @@ export function EventModal({
       calendars.map((c) => c.id),
     );
     return found.filter((e) => {
-      if (e.all_day || e.id === event?.id) return false;
+      // 整日、準備事項不佔時段（和月曆上的「N 筆衝突」同一套規則）
+      if (e.all_day || e.title.startsWith(PREP_PREFIX) || e.id === event?.id) return false;
       const es = +new Date(e.starts_at);
       const ee = +new Date(e.ends_at);
       return slots.some(([s, en]) => es < en && ee > s);

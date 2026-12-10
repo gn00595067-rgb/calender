@@ -30,11 +30,11 @@ import {
   zonedToIso,
 } from "@/lib/calendar-utils";
 import { D } from "@/lib/date";
-import { CONFLICT_COLOR } from "@/lib/constants";
 import { MonthView } from "./month-view";
 import { TimeGridView } from "./time-grid-view";
 import { EventModal } from "./event-modal";
 import { EventDetailDialog } from "./event-detail-dialog";
+import { ConflictBadge } from "./conflict-badge";
 import { useProposalGhosts } from "@/components/proposals/use-proposal-ghosts";
 import type { CalEvent } from "@/lib/client/events";
 
@@ -307,14 +307,7 @@ export function CalendarView() {
         </div>
 
         <div className="flex items-center gap-2">
-          {conflicts.size > 0 && (
-            <span
-              className="rounded-full px-2 py-1 text-xs font-medium text-white"
-              style={{ backgroundColor: CONFLICT_COLOR }}
-            >
-              {conflicts.size} 筆衝突
-            </span>
-          )}
+          <ConflictBadge events={events} onSelect={setDetail} />
           <div className="inline-flex rounded-lg border p-0.5">
             {(["month", "week", "day"] as ViewMode[]).map((v) => (
               <button

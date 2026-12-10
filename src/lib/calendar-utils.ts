@@ -9,7 +9,7 @@ import {
   addDays,
 } from "date-fns";
 import { fromZonedTime, toZonedTime } from "date-fns-tz";
-import { TIME_ZONE } from "./constants";
+import { PREP_PREFIX, TIME_ZONE } from "./constants";
 
 /** 週起始日：週一（月曆自週一排到週日 一二三四五六日） */
 const WEEK_STARTS_ON = 1 as const;
@@ -92,6 +92,10 @@ interface TimeSpan {
   ends_at: string;
   /** 待審核的提議（0030）：不算衝突 */
   proposal?: unknown;
+  /** 整日行程不佔時段：不算衝突 */
+  all_day?: boolean;
+  /** 「準備：」開頭的準備事項是待辦、不佔時段：不算衝突 */
+  title?: string;
 }
 
 /** 兩事件是否時間重疊（以 UTC 瞬間比較） */
@@ -102,22 +106,40 @@ export function overlaps(a: TimeSpan, b: TimeSpan): boolean {
   );
 }
 
-/** 回傳與至少一筆其他行程時間重疊的行程 id 集合（衝突） */
-export function conflictIds(events: TimeSpan[]): Set<string> {
-  const sorted = events.filter((e) => !e.proposal).sort(
+/** 會佔時段、要比對衝突的行程（排除提議、整日、準備事項） */
+function occupiesTime(e: TimeSpan): boolean {
+  return !e.proposal && !e.all_day && !e.title?.startsWith(PREP_PREFIX);
+}
+
+/**
+ * 互相重疊的行程分組（依開始時間排序；每組至少 2 筆）。
+ * 組內每一筆都至少和另一筆重疊：後來的開始時間早於組內最晚結束，就一定跟那筆重疊。
+ */
+export function conflictGroups<T extends TimeSpan>(events: T[]): T[][] {
+  const sorted = events.filter(occupiesTime).sort(
     (a, b) => +new Date(a.starts_at) - +new Date(b.starts_at),
   );
-  const conflict = new Set<string>();
-  for (let i = 0; i < sorted.length; i++) {
-    for (let j = i + 1; j < sorted.length; j++) {
-      if (new Date(sorted[j].starts_at) >= new Date(sorted[i].ends_at)) break;
-      if (overlaps(sorted[i], sorted[j])) {
-        conflict.add(sorted[i].id);
-        conflict.add(sorted[j].id);
-      }
+  const groups: T[][] = [];
+  let cur: T[] = [];
+  let curEnd = -Infinity;
+  for (const e of sorted) {
+    const s = +new Date(e.starts_at);
+    if (s < curEnd) {
+      cur.push(e);
+    } else {
+      if (cur.length > 1) groups.push(cur);
+      cur = [e];
+      curEnd = -Infinity;
     }
+    curEnd = Math.max(curEnd, +new Date(e.ends_at));
   }
-  return conflict;
+  if (cur.length > 1) groups.push(cur);
+  return groups;
+}
+
+/** 回傳與至少一筆其他行程時間重疊的行程 id 集合（衝突） */
+export function conflictIds(events: TimeSpan[]): Set<string> {
+  return new Set(conflictGroups(events).flat().map((e) => e.id));
 }
 
 export interface PositionedEvent<T extends TimeSpan> {
