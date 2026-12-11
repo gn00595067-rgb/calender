@@ -30,6 +30,11 @@ const noteSchema = z.object({
   learnAliases: z.array(aliasSchema).max(10).optional(),
   /** 學習項目＋交接清單（0044）；未提供＝沒整理 */
   items: z.array(itemDraftSchema).max(60).optional(),
+  /** 照片（0045）：前端已上傳到 tutor-files 的 n/<行程 id>/… */
+  photos: z
+    .array(z.string().regex(/^n\/[0-9a-f-]{36}\/[\w.-]{1,80}$/))
+    .max(8)
+    .optional(),
 });
 
 const itemsSchema = z.object({
@@ -148,6 +153,10 @@ export async function createNoteAction(
         author_id: user.id,
         content: parsed.data.content,
         progress_label: parsed.data.progressLabel ?? null,
+        // 沒照片就不帶這欄：0045 未套用前照常能存
+        ...(parsed.data.photos?.length
+          ? { photos: parsed.data.photos.filter((p) => p.startsWith(`n/${parsed.data.eventId}/`)) }
+          : {}),
       })
       .select("id")
       .single();
@@ -190,8 +199,11 @@ export async function deleteNoteAction(id: string): Promise<ActionResult> {
   if (!z.uuid().safeParse(id).success) return fail("參數有誤");
   try {
     const { supabase } = await getAuthed();
+    // 照片（0045）一起刪；查不到欄位（未套用）就略過
+    const { data: note } = await supabase.from("event_notes").select("*").eq("id", id).maybeSingle();
     const { error } = await supabase.from("event_notes").delete().eq("id", id);
     if (error) return fail(error.message);
+    if (note?.photos?.length) await supabase.storage.from("tutor-files").remove(note.photos);
     revalidatePath("/", "layout");
     return { ok: true, data: undefined };
   } catch (e) {

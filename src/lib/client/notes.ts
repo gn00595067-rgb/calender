@@ -12,6 +12,8 @@ export interface NoteView {
   created_at: string;
   author_id: string;
   authorName: string;
+  /** 照片路徑（0045；未套用前為空） */
+  photos: string[];
 }
 
 export function useEventNotes(eventId: string | null) {
@@ -22,7 +24,8 @@ export function useEventNotes(eventId: string | null) {
       const supabase = createClient();
       const { data: notes, error } = await supabase
         .from("event_notes")
-        .select("id, content, progress_label, created_at, author_id")
+        // 用 *：0045 前沒有 photos，列欄位會查詢失敗
+        .select("*")
         .eq("event_id", eventId!)
         .order("created_at", { ascending: true });
       if (error) throw new Error(error.message);
@@ -37,8 +40,13 @@ export function useEventNotes(eventId: string | null) {
       const nameById = new Map((profiles ?? []).map((p) => [p.id, p.display_name]));
 
       return rows.map((n) => ({
-        ...n,
+        id: n.id,
+        content: n.content,
+        progress_label: n.progress_label,
+        created_at: n.created_at,
+        author_id: n.author_id,
         authorName: nameById.get(n.author_id) ?? "使用者",
+        photos: Array.isArray(n.photos) ? n.photos : [],
       }));
     },
   });

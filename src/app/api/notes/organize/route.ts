@@ -9,12 +9,14 @@ import {
   organizeBodySchema,
   organizeOutputSchema,
   organizeSystemPrompt,
+  type HomeworkCheck,
   type ItemDraft,
 } from "@/lib/note-items";
 
 /**
  * 老師回饋 → 學習項目＋交接清單（老闆 12/10）。只回傳草稿、不寫資料庫；
  * 老師在回饋框確認（可改、刪、加）後隨回饋一起存。
+ * 附了聯絡簿照片：讀出回家功課，回饋沒提到的變成一筆「請關心」讓老師確認（12/10 例：謄寫作文）。
  * spec：docs/specs/老師回饋-交接清單與週整理.md
  */
 
@@ -44,7 +46,20 @@ export async function POST(req: Request) {
       max_tokens: 4000,
       output_config: { effort: "low", format: betaZodOutputFormat(organizeOutputSchema) },
       system: organizeSystemPrompt(body.subjects),
-      messages: [{ role: "user", content: text }],
+      messages: [
+        {
+          role: "user",
+          content: body.images.length
+            ? [
+                ...body.images.map((img) => ({
+                  type: "image" as const,
+                  source: { type: "base64" as const, media_type: img.media_type, data: img.data },
+                })),
+                { type: "text" as const, text: `（上面是老師附的照片）\n\n${text}` },
+              ]
+            : text,
+        },
+      ],
     });
     if (message.stop_reason === "refusal" || !message.parsed_output) {
       throw new Error(`無法整理（stop_reason=${message.stop_reason}）`);
@@ -59,7 +74,20 @@ export async function POST(req: Request) {
         content: i.content.trim().slice(0, 500),
         weekendCheck: i.weekendCheck,
       }));
-    return NextResponse.json({ items });
+    const homework: HomeworkCheck[] = message.parsed_output.homework
+      .filter((h) => h.task.trim())
+      .map((h) => ({ task: h.task.trim().slice(0, 100), mentioned: h.mentioned }));
+    // 聯絡簿上有、回饋沒提到 → 一筆「請關心」，老師確認時可以刪或改成已完成
+    for (const h of homework.filter((x) => !x.mentioned)) {
+      items.push({
+        kind: "care",
+        studentId: null,
+        subject: "",
+        content: `聯絡簿上的「${h.task}」，回饋沒提到有沒有完成`,
+        weekendCheck: false,
+      });
+    }
+    return NextResponse.json({ items, homework });
   } catch (err) {
     console.error("[notes/organize]", err);
     return NextResponse.json({ error: "自動整理失敗，可以直接存回饋" }, { status: 502 });

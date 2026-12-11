@@ -13,7 +13,9 @@ import { useAppData } from "@/components/app/app-data";
 import { useEventNotes, useNoteContext, type NotePartView } from "@/lib/client/notes";
 import { createNoteAction, deleteNoteAction, saveNoteItemsAction, saveNotePartsAction } from "@/lib/actions/notes";
 import { useNoteItems } from "@/lib/client/note-items";
-import type { ItemDraft } from "@/lib/note-items";
+import type { HomeworkCheck, ItemDraft } from "@/lib/note-items";
+import { imageForAi, uploadFile } from "@/lib/client/tutor";
+import { PhotoField, PhotoGrid, type PhotoState } from "@/components/tutor/photos";
 import { ItemsEditor, ItemsView, toDrafts } from "./note-items-ui";
 import { teacherLabel, type NotePartDraft, type PersonLite } from "@/lib/learning";
 import { looksEnglish } from "@/lib/note-translate";
@@ -47,7 +49,12 @@ async function requestOrganize(
   content: string,
   progress: string,
   subjects: PersonLite[],
-): Promise<ItemDraft[]> {
+  photos: File[] = [],
+): Promise<{ items: ItemDraft[]; homework: HomeworkCheck[] }> {
+  // 照片（聯絡簿、作業）縮小後一起給 AI 看，最多 4 張
+  const images = (await Promise.all(photos.slice(0, 4).map(imageForAi))).filter(
+    (x): x is NonNullable<typeof x> => !!x,
+  );
   const res = await fetch("/api/notes/organize", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -55,12 +62,15 @@ async function requestOrganize(
       content,
       progress,
       subjects: subjects.map((s) => ({ id: s.id, name: s.name, aliases: s.aliases ?? [] })),
+      images,
     }),
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error ?? "自動整理失敗");
-  return json.items as ItemDraft[];
+  return { items: json.items as ItemDraft[], homework: (json.homework ?? []) as HomeworkCheck[] };
 }
+
+const NO_PHOTOS: PhotoState = { kept: [], removed: [], added: [] };
 
 async function requestTranslate(
   content: string,
@@ -122,6 +132,10 @@ export function NotesSection({
     null,
   );
   const [organizing, setOrganizing] = useState<"new" | string | null>(null);
+  /** 新回饋附的照片（聯絡簿、作業；0045），存檔時才上傳 */
+  const [photos, setPhotos] = useState<PhotoState>(NO_PHOTOS);
+  /** 聯絡簿上的回家功課 vs 回饋有沒有提到（AI 讀照片） */
+  const [homework, setHomework] = useState<HomeworkCheck[]>([]);
   const { data: itemsByNote } = useNoteItems(notes.map((n) => n.id));
 
   const refresh = async () => {
@@ -137,6 +151,16 @@ export function NotesSection({
 
   const saveNew = (parts?: NotePartDraft[], learn?: AliasLearn[]) => {
     startTransition(async () => {
+      // 照片先傳（路徑 n/<行程>/…，看得到行程的人才看得到）；失敗的略過並提醒
+      const paths: string[] = [];
+      let failed = 0;
+      for (const f of photos.added) {
+        const path = `n/${eventId}/${crypto.randomUUID()}.jpg`;
+        const err = await uploadFile(path, f);
+        if (err) failed++;
+        else paths.push(path);
+      }
+      if (failed) toast.warning(`${failed} 張照片沒傳上去（格式不支援或網路問題），其他照常存`);
       const res = await createNoteAction({
         eventId,
         content: content.trim(),
@@ -144,6 +168,7 @@ export function NotesSection({
         parts,
         learnAliases: learn,
         items: itemsDraft?.target === "new" ? cleanItems(itemsDraft.items) : undefined,
+        photos: paths.length ? paths : undefined,
       });
       if (!res.ok) {
         toast.error(res.error);
@@ -154,6 +179,8 @@ export function NotesSection({
       setOriginal(null);
       setReview(null);
       setItemsDraft(null);
+      setPhotos(NO_PHOTOS);
+      setHomework([]);
       if (res.data.partsWarning) toast.warning(res.data.partsWarning);
       else toast.success(parts?.length ? "已新增回饋，並依小孩拆開" : "已新增回饋");
       await refresh();
@@ -201,9 +228,11 @@ export function NotesSection({
   };
 
   /** 整理出學習項目＋交接清單；失敗回 null（照樣可以存回饋） */
-  const organize = async (text: string, prog: string): Promise<ItemDraft[] | null> => {
+  const organize = async (text: string, prog: string, files: File[] = []): Promise<ItemDraft[] | null> => {
     try {
-      return await requestOrganize(text, prog, subjects);
+      const out = await requestOrganize(text, prog, subjects, files);
+      setHomework(out.homework);
+      return out.items;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "自動整理失敗");
       return null;
@@ -220,7 +249,7 @@ export function NotesSection({
     }
     setOrganizing("new");
     const [items] = await Promise.all([
-      organize(text, progress.trim()),
+      organize(text, progress.trim(), photos.added),
       multi ? split("new", text) : Promise.resolve(),
     ]);
     setOrganizing(null);
@@ -339,6 +368,11 @@ export function NotesSection({
                 </div>
 
                 {n.progress_label && <ProgressBlock text={n.progress_label} />}
+                {n.photos.length > 0 && (
+                  <div className="mt-1.5">
+                    <PhotoGrid paths={n.photos} />
+                  </div>
+                )}
 
                 {review?.target === n.id ? (
                   <SplitReview
@@ -435,11 +469,14 @@ export function NotesSection({
               }}
               extra={
                 itemsDraft?.target === "new" && (
-                  <ItemsEditor
-                    items={itemsDraft.items}
-                    onChange={(items) => setItemsDraft({ target: "new", items })}
-                    subjects={subjects}
-                  />
+                  <div className="space-y-3">
+                    <HomeworkBox homework={homework} />
+                    <ItemsEditor
+                      items={itemsDraft.items}
+                      onChange={(items) => setItemsDraft({ target: "new", items })}
+                      subjects={subjects}
+                    />
+                  </div>
                 )
               }
             />
@@ -447,6 +484,7 @@ export function NotesSection({
         ) : itemsDraft?.target === "new" ? (
           <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
             <p className="text-sm font-medium">確認整理好的內容，送出後家長會收到通知</p>
+            <HomeworkBox homework={homework} />
             <ItemsEditor
               items={itemsDraft.items}
               onChange={(items) => setItemsDraft({ target: "new", items })}
@@ -482,6 +520,19 @@ export function NotesSection({
               }
               rows={content.includes("\n") ? 6 : 2}
             />
+            {isLesson && (
+              <details className="rounded-md border bg-background px-2 py-1.5" open={photos.added.length > 0}>
+                <summary className="cursor-pointer text-sm text-muted-foreground">
+                  📷 附照片（聯絡簿、作業）{photos.added.length > 0 && `：${photos.added.length} 張`}
+                </summary>
+                <div className="mt-2 space-y-1">
+                  <PhotoField state={photos} onChange={setPhotos} />
+                  <p className="text-xs text-muted-foreground">
+                    拍聯絡簿：系統會讀出「回家功課」，對照回饋有沒有提到，並提醒家長簽名。照片家長看得到。
+                  </p>
+                </div>
+              </details>
+            )}
             {original ? (
               <button
                 type="button"
@@ -694,4 +745,28 @@ function cleanItems(items: ItemDraft[]): ItemDraft[] {
   return items
     .map((i) => ({ ...i, subject: i.subject.trim(), content: i.content.trim() }))
     .filter((i) => i.content);
+}
+
+/** 聯絡簿上的回家功課 vs 回饋有沒有提到（AI 讀照片）；沒提到的已加成「請關心」 */
+function HomeworkBox({ homework }: { homework: HomeworkCheck[] }) {
+  if (!homework.length) return null;
+  const missing = homework.filter((h) => !h.mentioned).length;
+  return (
+    <div className="rounded-md border bg-background p-2">
+      <p className="mb-1 text-sm font-semibold">📒 聯絡簿的回家功課</p>
+      <ul className="space-y-0.5 text-sm">
+        {homework.map((h, i) => (
+          <li key={i} className={h.mentioned ? "" : "font-medium text-destructive"}>
+            {h.mentioned ? "✓" : "✗"} {h.task}
+            {!h.mentioned && <span className="ml-1 text-xs">回饋沒提到</span>}
+          </li>
+        ))}
+      </ul>
+      {missing > 0 && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          沒提到的已加進下面「請關心」；如果其實做完了，刪掉那筆或在回饋補一句再送出。
+        </p>
+      )}
+    </div>
+  );
 }

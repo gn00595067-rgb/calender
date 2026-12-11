@@ -51,9 +51,30 @@ export const organizeBodySchema = z.object({
       }),
     )
     .max(6),
+  /** 老師附的照片（聯絡簿、作業），給 AI 讀聯絡簿的回家功課；base64 JPEG */
+  images: z
+    .array(z.object({ data: z.string().max(2_000_000), media_type: z.literal("image/jpeg") }))
+    .max(4)
+    .default([]),
 });
 
+/** 聯絡簿上的一項回家功課，回饋（文字或作業照片）有沒有提到 */
+export interface HomeworkCheck {
+  task: string;
+  mentioned: boolean;
+}
+
 export const organizeOutputSchema = z.object({
+  homework: z
+    .array(
+      z.object({
+        task: z.string().describe("聯絡簿「回家功課」欄的一項，照抄，例：國 L10 形音成語單、數習 p.93、謄寫作文"),
+        mentioned: z
+          .boolean()
+          .describe("老師的文字或作業照片有提到這項（做了、寫了、訂正了）才 true；完全沒提到就 false"),
+      }),
+    )
+    .describe("有聯絡簿照片才填；沒有聯絡簿照片就空陣列"),
   items: z.array(
     z.object({
       kind: z
@@ -98,7 +119,13 @@ ${list}
    - done：老師已經處理好、只是告知，例如「學生證兩張和 500 元已交給○○」。
 5. studentId：原文明確指某個小孩（本名、別名、簡稱如「哥」＝哥哥）就填那個 id；兩個都有、或沒指明就填空字串。
    同一件事兩個小孩都做（例如兩個人都寫了成語單）→ 一筆、studentId 空字串，不要重複列。
-6. 「已完成系統上反饋」「今天很棒」這種沒有具體內容的話不用列。`;
+6. 「已完成系統上反饋」「今天很棒」這種沒有具體內容的話不用列。
+7. 可能附了照片：
+   - 聯絡簿（有「回家功課」「家長簽名」欄）：把回家功課每一項列進 homework，並判斷老師的文字或作業照片有沒有提到它。
+     有聯絡簿照片、而且家長簽名欄還空著 → 加一筆 sign「聯絡簿要簽名」（文字已經寫了就不要重複）。
+     聯絡簿上的「特別叮嚀」「帶什麼」也照第 4 點列成 bring／care。
+   - 作業、考卷照片：可以用來確認有做哪些（例如數習 p.93 寫完了），但不要逐題批改、不要評分。
+   - 照片裡學生的名字、分數不用抄。`;
 }
 
 /** 台北日期 yyyy-MM-dd 加 n 天 */

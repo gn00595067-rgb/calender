@@ -363,6 +363,25 @@ async function compress(file: File): Promise<Blob | null> {
   }
 }
 
+/**
+ * 照片轉成給 AI 看的 base64 JPEG（長邊 1280px，聯絡簿的手寫字看得清楚、請求又不會太大）。
+ * 瀏覽器解不開（HEIC）回 null，該張不給 AI 看。
+ */
+export async function imageForAi(file: File): Promise<{ data: string; media_type: "image/jpeg" } | null> {
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL("image/jpeg", 0.78);
+    return { data: url.slice(url.indexOf(",") + 1), media_type: "image/jpeg" };
+  } catch {
+    return null;
+  }
+}
+
 /** 上傳一張照片到指定路徑；回傳錯誤訊息（null＝成功） */
 export async function uploadFile(path: string, file: File): Promise<string | null> {
   const blob = await compress(file);

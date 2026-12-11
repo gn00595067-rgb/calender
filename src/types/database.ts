@@ -1131,6 +1131,8 @@ export interface Database {
           content: string;
           progress_label: string | null;
           created_at: string;
+          /** 0045：照片路徑（tutor-files 的 n/<行程 id>/…）；未套用前沒有這欄 */
+          photos?: string[];
         };
         Insert: {
           id?: string;
@@ -1139,6 +1141,7 @@ export interface Database {
           content: string;
           progress_label?: string | null;
           created_at?: string;
+          photos?: string[];
         };
         Update: {
           id?: string;
