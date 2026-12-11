@@ -122,14 +122,13 @@ export async function schedulerContacts(userId: string) {
   const admin = createAdminClient();
   const { data: shares } = await admin
     .from("calendar_shares")
-    .select("calendars!inner(owner_id)")
+    .select("role, calendars!inner(owner_id)")
     .eq("member_id", userId)
-    .eq("role", "scheduler");
-  const owners = [
-    ...new Set(
-      (shares ?? []).map((s) => (s.calendars as unknown as { owner_id: string }).owner_id),
-    ),
-  ];
+    .in("role", ["scheduler", "keyer"]);
+  const ownerOf = (s: { calendars: unknown }) => (s.calendars as { owner_id: string }).owner_id;
+  const owners = [...new Set((shares ?? []).map(ownerOf))];
+  // 代登行程（0046）幫家長 key 各種行程（會計、客戶…）：家長的人物全部選得到（不含錢的欄位）
+  const keyerOwners = new Set((shares ?? []).filter((s) => s.role === "keyer").map(ownerOf));
   if (owners.length === 0) return [];
   const [{ data }, { data: plans }] = await Promise.all([
     // 用 *：0030 前沒有 rules（老師的規則），列出欄位會查詢失敗
@@ -138,7 +137,7 @@ export async function schedulerContacts(userId: string) {
   ]);
   const billed = new Set((plans ?? []).map((p) => p.contact_id));
   return (data ?? [])
-    .filter((c) => c.is_family || billed.has(c.id) || !!c.tutor_kind)
+    .filter((c) => keyerOwners.has(c.owner_id) || c.is_family || billed.has(c.id) || !!c.tutor_kind)
     .map(({ id, name, role_label, is_family, rules }) => ({
       id,
       name,

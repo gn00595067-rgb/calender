@@ -23,7 +23,10 @@ export function useContacts() {
   // 家庭老師（分享身分「老師」）讀不到家長的人物表，要另外跟伺服器拿名單（只有名字、稱謂），
   // 不然排課時選不到家長設定好收費的老師（Elsa 11/17）
   const isScheduler =
-    useAppDataOptional()?.calendars.some((c) => c.effectiveRole === "scheduler") ?? false;
+    // 代登行程（0046）也一樣：讀不到家長的人物表，要選得到家長的人物
+    useAppDataOptional()?.calendars.some(
+      (c) => c.effectiveRole === "scheduler" || c.effectiveRole === "keyer",
+    ) ?? false;
   return useQuery({
     queryKey: ["contacts", isScheduler ? "with-parent" : "own"],
     queryFn: async (): Promise<ContactLite[]> => {

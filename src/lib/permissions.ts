@@ -10,13 +10,13 @@ export const can = {
   viewEvents: (role: EffectiveRole): boolean =>
     role === "owner" || role === "editor" || role === "contributor" || role === "viewer",
 
-  /** 可在此行事曆新增行程（老師 scheduler 也可以） */
+  /** 可在此行事曆新增行程（老師 scheduler、代登 keyer 也可以） */
   editEvents: (role: EffectiveRole): boolean =>
-    role === "owner" || role === "editor" || role === "scheduler",
+    role === "owner" || role === "editor" || role === "scheduler" || role === "keyer",
 
-  /** 可改／刪這一筆行程：老師也可以改別人 key 的（0035，Phoenix 11/23） */
+  /** 可改／刪這一筆行程：老師也可以改別人 key 的（0035，Phoenix 11/23）；代登只看得到自己 key 的（0046） */
   editEvent: (role: EffectiveRole): boolean =>
-    role === "owner" || role === "editor" || role === "scheduler",
+    role === "owner" || role === "editor" || role === "scheduler" || role === "keyer",
 
   addNotes: (role: EffectiveRole): boolean =>
     role === "owner" || role === "editor" || role === "contributor" || role === "scheduler",

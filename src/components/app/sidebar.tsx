@@ -238,7 +238,9 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
                       ? "協作"
                       : c.effectiveRole === "scheduler"
                         ? "老師"
-                        : "檢視"
+                        : c.effectiveRole === "keyer"
+                          ? "代登"
+                          : "檢視"
                 }
               />
             ))}
