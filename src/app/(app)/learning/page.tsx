@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, GraduationCap, Printer } from "lucide-react";
 import { PageHeader } from "@/components/app/page-header";
 import { EmptyState, ListSkeleton } from "@/components/app/states";
@@ -12,6 +13,7 @@ import { ProgressBlock } from "@/components/calendar/notes-section";
 import { taipeiTodayStr, D } from "@/lib/date";
 import { cn } from "@/lib/utils";
 import { AiSummary } from "@/components/learning/ai-summary";
+import { WeekView } from "@/components/learning/week-view";
 
 /** yyyy-MM 加減 n 個月 */
 function shiftMonth(ym: string, n: number): string {
@@ -31,6 +33,18 @@ function monthRange(ym: string): { start: string; end: string } {
  * spec：docs/specs/學習回饋-依小孩拆分與統整.md
  */
 export default function LearningPage() {
+  // 讀網址 ?tab=week（交接卡、週日推播連過來），需包 Suspense
+  return (
+    <Suspense>
+      <LearningPageInner />
+    </Suspense>
+  );
+}
+
+function LearningPageInner() {
+  const router = useRouter();
+  const tab = useSearchParams().get("tab") === "week" ? "week" : "month";
+  const setTab = (t: "week" | "month") => router.replace(t === "week" ? "/learning?tab=week" : "/learning");
   const thisMonth = taipeiTodayStr().slice(0, 7);
   const [month, setMonth] = useState(thisMonth);
   const { start, end } = monthRange(month);
@@ -81,6 +95,32 @@ export default function LearningPage() {
         }
       />
 
+      {/* 本週整理（0044：老師回饋整理出的學習項目）／每月回饋 */}
+      <div className="mb-4 inline-flex rounded-lg border p-0.5 print:hidden">
+        {(
+          [
+            ["week", "本週整理"],
+            ["month", "每月回饋"],
+          ] as const
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setTab(k)}
+            className={cn(
+              "rounded-md px-4 py-1.5 text-sm font-medium transition",
+              tab === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "week" ? (
+        <WeekView />
+      ) : (
+      <>
       {/* 月份 */}
       <div className="mb-3 flex items-center gap-2">
         <Button variant="outline" size="icon" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="上個月">
@@ -181,6 +221,8 @@ export default function LearningPage() {
           )}
           </div>
         </>
+      )}
+      </>
       )}
     </div>
   );

@@ -5,6 +5,7 @@ import { useHolidays } from "@/lib/client/holidays";
 import { useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, Plus, Printer, Star } from "lucide-react";
 import { PageHeader } from "@/components/app/page-header";
+import { HandoffCard } from "@/components/learning/handoff-card";
 import { ErrorState, ListSkeleton } from "@/components/app/states";
 import { Button } from "@/components/ui/button";
 import { EventDetailDialog } from "@/components/calendar/event-detail-dialog";
@@ -243,6 +244,8 @@ function WeekSheetInner() {
             </div>
           }
         />
+        {/* 老師交接（0044）：家長一項一項勾 */}
+        <HandoffCard />
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <Button variant="outline" size="icon" onClick={() => setStart(addDaysStr(start, -span))} aria-label="往前">
             <ChevronLeft className="size-4" />

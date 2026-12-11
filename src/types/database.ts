@@ -623,6 +623,44 @@ export interface Database {
         Update: { subject_contact_id?: string | null; content?: string; position?: number };
         Relationships: [];
       };
+      note_items: {
+        Row: {
+          id: string;
+          note_id: string;
+          event_id: string;
+          kind: "learn" | "talent" | "sign" | "bring" | "care" | "done";
+          student_contact_id: string | null;
+          subject: string;
+          content: string;
+          item_date: string;
+          weekend_check: boolean;
+          position: number;
+          acked_at: string | null;
+          acked_by: string | null;
+          reminded_at: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          note_id: string;
+          event_id: string;
+          kind: "learn" | "talent" | "sign" | "bring" | "care" | "done";
+          student_contact_id?: string | null;
+          subject?: string;
+          content: string;
+          item_date: string;
+          weekend_check?: boolean;
+          position?: number;
+        };
+        Update: { reminded_at?: string | null };
+        Relationships: [];
+      };
+      weekly_digest_pushes: {
+        Row: { user_id: string; week_start: string; sent_at: string };
+        Insert: { user_id: string; week_start: string; sent_at?: string };
+        Update: { sent_at?: string };
+        Relationships: [];
+      };
       tags: {
         Row: { id: string; owner_id: string; name: string };
         Insert: { id?: string; owner_id: string; name: string };
@@ -1172,6 +1210,10 @@ export interface Database {
           routine: unknown;
           gap_mode: string;
         }[];
+      };
+      ack_note_item: {
+        Args: { p_id: string; p_ack: boolean };
+        Returns: boolean;
       };
       my_staff_links: {
         Args: Record<string, never>;

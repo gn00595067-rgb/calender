@@ -35,6 +35,7 @@ import { TimeGridView } from "./time-grid-view";
 import { EventModal } from "./event-modal";
 import { EventDetailDialog } from "./event-detail-dialog";
 import { ConflictBadge } from "./conflict-badge";
+import { HandoffCard } from "@/components/learning/handoff-card";
 import { useProposalGhosts } from "@/components/proposals/use-proposal-ghosts";
 import type { CalEvent } from "@/lib/client/events";
 
@@ -291,6 +292,9 @@ export function CalendarView() {
           ) : undefined
         }
       />
+
+      {/* 老師交接（0044）：家長一項一項勾 */}
+      <HandoffCard />
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1">

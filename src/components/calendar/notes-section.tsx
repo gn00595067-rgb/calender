@@ -1,17 +1,20 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { MessageSquare, Trash2, Scissors, Loader2, ChevronRight, Languages, Undo2 } from "lucide-react";
+import { MessageSquare, Trash2, Scissors, Loader2, ChevronRight, Languages, Undo2, ListChecks } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { useAppData } from "@/components/app/app-data";
 import { useEventNotes, useNoteContext, type NotePartView } from "@/lib/client/notes";
-import { createNoteAction, deleteNoteAction, saveNotePartsAction } from "@/lib/actions/notes";
+import { createNoteAction, deleteNoteAction, saveNoteItemsAction, saveNotePartsAction } from "@/lib/actions/notes";
+import { useNoteItems } from "@/lib/client/note-items";
+import type { ItemDraft } from "@/lib/note-items";
+import { ItemsEditor, ItemsView, toDrafts } from "./note-items-ui";
 import { teacherLabel, type NotePartDraft, type PersonLite } from "@/lib/learning";
 import { looksEnglish } from "@/lib/note-translate";
 import { D } from "@/lib/date";
@@ -37,6 +40,26 @@ async function requestSplit(content: string, subjects: PersonLite[]): Promise<Sp
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error ?? "自動拆分失敗");
   return json as SplitDraft;
+}
+
+/** 學習項目＋交接清單（0044）：AI 整理的草稿 */
+async function requestOrganize(
+  content: string,
+  progress: string,
+  subjects: PersonLite[],
+): Promise<ItemDraft[]> {
+  const res = await fetch("/api/notes/organize", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      content,
+      progress,
+      subjects: subjects.map((s) => ({ id: s.id, name: s.name, aliases: s.aliases ?? [] })),
+    }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error ?? "自動整理失敗");
+  return json.items as ItemDraft[];
 }
 
 async function requestTranslate(
@@ -94,6 +117,12 @@ export function NotesSection({
   const [review, setReview] = useState<{ target: "new" | string; draft: SplitDraft } | null>(
     null,
   );
+  /** 學習項目＋交接清單的草稿：new＝新回饋（和拆分一起確認）；否則為既有回饋 id（補整理／修改） */
+  const [itemsDraft, setItemsDraft] = useState<{ target: "new" | string; items: ItemDraft[] } | null>(
+    null,
+  );
+  const [organizing, setOrganizing] = useState<"new" | string | null>(null);
+  const { data: itemsByNote } = useNoteItems(notes.map((n) => n.id));
 
   const refresh = async () => {
     await Promise.all([
@@ -101,6 +130,7 @@ export function NotesSection({
       qc.invalidateQueries({ queryKey: ["note-context", eventId] }),
       qc.invalidateQueries({ queryKey: ["events"] }),
       qc.invalidateQueries({ queryKey: ["learning"] }),
+      qc.invalidateQueries({ queryKey: ["note-items"] }),
     ]);
     router.refresh();
   };
@@ -113,6 +143,7 @@ export function NotesSection({
         progressLabel: progress.trim() || null,
         parts,
         learnAliases: learn,
+        items: itemsDraft?.target === "new" ? cleanItems(itemsDraft.items) : undefined,
       });
       if (!res.ok) {
         toast.error(res.error);
@@ -122,6 +153,7 @@ export function NotesSection({
       setProgress("");
       setOriginal(null);
       setReview(null);
+      setItemsDraft(null);
       if (res.data.partsWarning) toast.warning(res.data.partsWarning);
       else toast.success(parts?.length ? "已新增回饋，並依小孩拆開" : "已新增回饋");
       await refresh();
@@ -168,10 +200,56 @@ export function NotesSection({
     setOriginal(null);
   };
 
-  const submit = () => {
-    if (!content.trim()) return;
-    if (multi && isLesson) void split("new", content.trim());
-    else saveNew();
+  /** 整理出學習項目＋交接清單；失敗回 null（照樣可以存回饋） */
+  const organize = async (text: string, prog: string): Promise<ItemDraft[] | null> => {
+    try {
+      return await requestOrganize(text, prog, subjects);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "自動整理失敗");
+      return null;
+    }
+  };
+
+  // 上課的回饋：同時拆小孩（多個小孩時）和整理學習／交接，一起確認後才存
+  const submit = async () => {
+    const text = content.trim();
+    if (!text) return;
+    if (!isLesson) {
+      saveNew();
+      return;
+    }
+    setOrganizing("new");
+    const [items] = await Promise.all([
+      organize(text, progress.trim()),
+      multi ? split("new", text) : Promise.resolve(),
+    ]);
+    setOrganizing(null);
+    if (items?.length) setItemsDraft({ target: "new", items });
+    // 一個小孩、也沒整理出東西 → 直接存
+    else if (!multi) saveNew();
+  };
+
+  /** 既有回饋：補整理（作者） */
+  const organizeExisting = async (noteId: string, text: string, prog: string | null) => {
+    setOrganizing(noteId);
+    const items = await organize(text, prog ?? "");
+    setOrganizing(null);
+    if (!items) return;
+    setItemsDraft({ target: noteId, items });
+    if (items.length === 0) toast.info("沒有整理出學習或交接項目，可以自己加");
+  };
+
+  const saveExistingItems = (noteId: string, items: ItemDraft[]) => {
+    startTransition(async () => {
+      const res = await saveNoteItemsAction({ noteId, items: cleanItems(items) });
+      if (!res.ok) {
+        toast.error(res.error);
+        return;
+      }
+      setItemsDraft(null);
+      toast.success("已存學習項目與交接清單");
+      await refresh();
+    });
   };
 
   const confirmReview = (parts: NotePartDraft[], learn: AliasLearn[]) => {
@@ -294,6 +372,48 @@ export function NotesSection({
                     )}
                   </>
                 )}
+
+                {itemsDraft?.target === n.id ? (
+                  <div className="mt-2 space-y-2 rounded-md border bg-muted/30 p-2">
+                    <ItemsEditor
+                      items={itemsDraft.items}
+                      onChange={(items) => setItemsDraft({ target: n.id, items })}
+                      subjects={subjects}
+                    />
+                    <div className="flex justify-end gap-2">
+                      <Button type="button" variant="ghost" size="sm" onClick={() => setItemsDraft(null)} disabled={pending}>
+                        取消
+                      </Button>
+                      <Button type="button" size="sm" onClick={() => saveExistingItems(n.id, itemsDraft.items)} disabled={pending}>
+                        {pending && <Loader2 className="size-4 animate-spin" />}
+                        儲存
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {(itemsByNote?.get(n.id)?.length ?? 0) > 0 && (
+                      <ItemsView items={itemsByNote!.get(n.id)!} subjects={subjects} canAck={canSplitOthers} />
+                    )}
+                    {mine && isLesson && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="mt-1 h-8 px-2 text-xs text-muted-foreground"
+                        disabled={organizing !== null || pending}
+                        onClick={() => {
+                          const cur = itemsByNote?.get(n.id) ?? [];
+                          if (cur.length) setItemsDraft({ target: n.id, items: toDrafts(cur) });
+                          else void organizeExisting(n.id, n.content, n.progress_label);
+                        }}
+                      >
+                        {organizing === n.id ? <Loader2 className="size-3.5 animate-spin" /> : <ListChecks className="size-3.5" />}
+                        {(itemsByNote?.get(n.id)?.length ?? 0) > 0 ? "修改學習／交接項目" : "整理學習與交接項目"}
+                      </Button>
+                    )}
+                  </>
+                )}
               </li>
             );
           })}
@@ -309,8 +429,38 @@ export function NotesSection({
               pending={pending}
               onConfirm={confirmReview}
               onSaveWhole={() => saveNew()}
-              onCancel={() => setReview(null)}
+              onCancel={() => {
+                setReview(null);
+                setItemsDraft(null);
+              }}
+              extra={
+                itemsDraft?.target === "new" && (
+                  <ItemsEditor
+                    items={itemsDraft.items}
+                    onChange={(items) => setItemsDraft({ target: "new", items })}
+                    subjects={subjects}
+                  />
+                )
+              }
             />
+          </div>
+        ) : itemsDraft?.target === "new" ? (
+          <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
+            <p className="text-sm font-medium">確認整理好的內容，送出後家長會收到通知</p>
+            <ItemsEditor
+              items={itemsDraft.items}
+              onChange={(items) => setItemsDraft({ target: "new", items })}
+              subjects={subjects}
+            />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={() => setItemsDraft(null)} disabled={pending}>
+                返回修改
+              </Button>
+              <Button type="button" size="sm" onClick={() => saveNew()} disabled={pending}>
+                {pending && <Loader2 className="size-4 animate-spin" />}
+                確認送出
+              </Button>
+            </div>
           </div>
         ) : (
           <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
@@ -362,19 +512,20 @@ export function NotesSection({
                 </div>
               )
             )}
-            {multi && isLesson && (
+            {isLesson && (
               <p className="text-xs text-muted-foreground">
-                這堂課有 {subjects.map((s) => s.name).join("、")}，送出後會自動依小孩拆開，確認後才存。
+                {multi && `這堂課有 ${subjects.map((s) => s.name).join("、")}，送出後會自動依小孩拆開；`}
+                可以直接貼上原本要傳 LINE 的那段，系統會整理出學習項目和「交接給家長」（明天要帶的、聯絡簿要簽…），確認後才存。
               </p>
             )}
             <div className="flex justify-end">
               <Button
-                onClick={submit}
-                disabled={pending || splitting || translating || !content.trim()}
+                onClick={() => void submit()}
+                disabled={pending || splitting || translating || organizing !== null || !content.trim()}
                 className="shrink-0"
               >
-                {splitting && <Loader2 className="size-4 animate-spin" />}
-                {splitting ? "拆分中…" : isLesson ? "送出回饋" : "儲存筆記"}
+                {(splitting || organizing === "new") && <Loader2 className="size-4 animate-spin" />}
+                {splitting || organizing === "new" ? "整理中…" : isLesson ? "送出回饋" : "儲存筆記"}
               </Button>
             </div>
           </div>
@@ -429,6 +580,7 @@ function SplitReview({
   onConfirm,
   onSaveWhole,
   onCancel,
+  extra,
 }: {
   subjects: PersonLite[];
   draft: SplitDraft;
@@ -436,6 +588,8 @@ function SplitReview({
   onConfirm: (parts: NotePartDraft[], learn: AliasLearn[]) => void;
   onSaveWhole?: () => void;
   onCancel: () => void;
+  /** 一起確認的其他內容（學習項目＋交接清單） */
+  extra?: ReactNode;
 }) {
   const [shared, setShared] = useState(draft.shared);
   // 只剩一段沒對應、也只剩一個小孩沒被選 → 用刪去法帶入（如 Rick＝哥哥 已知，Iris 就是妹妹）
@@ -514,6 +668,7 @@ function SplitReview({
           有段落還沒選是哪個小孩；選好後系統會記住（例如 Rick＝哥哥），下次自動對應。
         </p>
       )}
+      {extra && <div className="border-t pt-3">{extra}</div>}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel} disabled={pending}>
           取消
@@ -532,4 +687,11 @@ function SplitReview({
       </div>
     </div>
   );
+}
+
+/** 存檔前去掉空白的項目 */
+function cleanItems(items: ItemDraft[]): ItemDraft[] {
+  return items
+    .map((i) => ({ ...i, subject: i.subject.trim(), content: i.content.trim() }))
+    .filter((i) => i.content);
 }

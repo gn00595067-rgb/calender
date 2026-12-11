@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { pushConfigured, sendPushToUser } from "@/lib/push";
 import { driverFromRow, driverLegs, legForwardText, legKey } from "@/lib/driver";
+import { parentsOfCalendar } from "@/lib/note-notify";
+import { addDaysStr, isHandoff, type ItemKind } from "@/lib/note-items";
 
 /**
  * 行程提醒（由排程每分鐘呼叫；Supabase pg_cron，見 docs/specs/手機推播提醒.md）。
@@ -166,7 +168,9 @@ export async function GET(req: Request) {
   }
   const overdue = await remindOverdueProposals(sb, now);
   const driverForward = await pushDriverForwards(sb, now);
-  return NextResponse.json({ sent, due: dueCount, pushed, overdue, driverForward });
+  const handoffMorning = await pushHandoffMornings(sb, now);
+  const weeklyDigest = await pushWeeklyDigests(sb, now);
+  return NextResponse.json({ sent, due: dueCount, pushed, overdue, driverForward, handoffMorning, weeklyDigest });
 }
 
 /**
@@ -442,4 +446,131 @@ async function sendDuePushes(
     pushed += n;
   }
   return pushed;
+}
+
+/** 台北現在：日期、HH:mm、星期（0＝日） */
+function taipeiNow(now: Date): { date: string; hm: string; dow: number } {
+  const s = now.toLocaleString("sv-SE", { timeZone: "Asia/Taipei" });
+  const date = s.slice(0, 10);
+  return { date, hm: s.slice(11, 16), dow: new Date(`${date}T00:00:00Z`).getUTCDay() };
+}
+
+/** 出門前提醒的時間（老闆 12/10 規劃建議 6:50；孩子出門時間確認後再調） */
+const HANDOFF_MORNING = "06:50";
+/** 過了這個時間（排程停過）就不補送，只標記 */
+const HANDOFF_MORNING_LATEST = "10:00";
+
+/**
+ * 老師交接的「明天出門前提醒」（0044）：當天早上 6:50 推給家長（擁有者＋編輯者），
+ * 一個分類一則，列出要帶的東西；記 reminded_at 不再重推。家長前一晚勾過也照推——早上才是出門的時候。
+ * 0044 未套用 → 查詢失敗，略過。spec：docs/specs/老師回饋-交接清單與週整理.md
+ */
+async function pushHandoffMornings(sb: SupabaseClient, now: Date): Promise<number> {
+  if (!pushConfigured()) return 0;
+  const t = taipeiNow(now);
+  if (t.hm < HANDOFF_MORNING) return 0;
+  const { data, error } = await sb
+    .from("note_items")
+    .select("id, content, student_contact_id, events!inner(calendar_id, calendars!inner(owner_id))")
+    .eq("kind", "bring")
+    .eq("item_date", t.date)
+    .is("reminded_at", null)
+    .order("position")
+    .limit(200);
+  if (error || !data?.length) return 0;
+  const rows = data as unknown as {
+    id: string;
+    content: string;
+    student_contact_id: string | null;
+    events: { calendar_id: string; calendars: { owner_id: string } };
+  }[];
+  const ids = rows.map((r) => r.id);
+  if (t.hm > HANDOFF_MORNING_LATEST) {
+    await sb.from("note_items").update({ reminded_at: now.toISOString() }).in("id", ids);
+    return 0;
+  }
+  const sids = [...new Set(rows.map((r) => r.student_contact_id).filter((x): x is string => !!x))];
+  const { data: cts } = sids.length
+    ? await sb.from("contacts").select("id, name").in("id", sids)
+    : { data: [] as { id: string; name: string }[] };
+  const nameOf = new Map((cts ?? []).map((c) => [c.id, c.name]));
+  const byCal = new Map<string, typeof rows>();
+  for (const r of rows) byCal.set(r.events.calendar_id, [...(byCal.get(r.events.calendar_id) ?? []), r]);
+  let n = 0;
+  for (const [calId, list] of byCal) {
+    const body = list
+      .map((r) => `${r.student_contact_id && nameOf.get(r.student_contact_id) ? `${nameOf.get(r.student_contact_id)}：` : ""}${r.content}`)
+      .join("；");
+    try {
+      for (const uid of await parentsOfCalendar(sb, calId, list[0].events.calendars.owner_id)) {
+        n += await sendPushToUser(sb, uid, {
+          title: "出門前提醒（老師交接）",
+          body,
+          tag: `handoff-morning-${t.date}-${calId}`,
+          url: "/week-sheet",
+        });
+      }
+    } catch (err) {
+      console.error("[handoff morning push]", err);
+    }
+  }
+  await sb.from("note_items").update({ reminded_at: now.toISOString() }).in("id", ids);
+  return n;
+}
+
+/**
+ * 週日晚上 20:00 推「本週學習整理」給家長：這週有老師整理出的學習項目才推，一人一週一次（weekly_digest_pushes）。
+ * 0044 未套用 → 查詢失敗，略過。
+ */
+async function pushWeeklyDigests(sb: SupabaseClient, now: Date): Promise<number> {
+  if (!pushConfigured()) return 0;
+  const t = taipeiNow(now);
+  if (t.dow !== 0 || t.hm < "20:00" || t.hm > "22:00") return 0;
+  const weekStart = addDaysStr(t.date, -6);
+  const { data, error } = await sb
+    .from("note_items")
+    .select("kind, acked_at, events!inner(calendar_id, calendars!inner(owner_id))")
+    .gte("item_date", weekStart)
+    .lte("item_date", t.date)
+    .limit(2000);
+  if (error || !data?.length) return 0;
+  const rows = data as unknown as {
+    kind: ItemKind;
+    acked_at: string | null;
+    events: { calendar_id: string; calendars: { owner_id: string } };
+  }[];
+  // 每個家長彙整他看得到的分類
+  const stat = new Map<string, { learn: number; hand: number; open: number }>();
+  const byCal = new Map<string, typeof rows>();
+  for (const r of rows) byCal.set(r.events.calendar_id, [...(byCal.get(r.events.calendar_id) ?? []), r]);
+  for (const [calId, list] of byCal) {
+    for (const uid of await parentsOfCalendar(sb, calId, list[0].events.calendars.owner_id)) {
+      const s = stat.get(uid) ?? { learn: 0, hand: 0, open: 0 };
+      for (const r of list) {
+        if (isHandoff(r.kind)) {
+          s.hand++;
+          if (!r.acked_at) s.open++;
+        } else s.learn++;
+      }
+      stat.set(uid, s);
+    }
+  }
+  let n = 0;
+  for (const [uid, s] of stat) {
+    if (s.learn === 0) continue;
+    // 先記再推：記不進去（已推過）就跳過
+    const { error: insErr } = await sb.from("weekly_digest_pushes").insert({ user_id: uid, week_start: weekStart });
+    if (insErr) continue;
+    try {
+      n += await sendPushToUser(sb, uid, {
+        title: "本週學習整理好了",
+        body: `這週 ${s.learn} 項學習紀錄${s.hand ? `、交接 ${s.hand} 項${s.open ? `（${s.open} 項還沒勾）` : ""}` : ""}，點開看每天複習了什麼`,
+        tag: `weekly-digest-${weekStart}`,
+        url: "/learning?tab=week",
+      });
+    } catch (err) {
+      console.error("[weekly digest push]", err);
+    }
+  }
+  return n;
 }

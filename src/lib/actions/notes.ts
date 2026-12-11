@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { notifyOwnerOfNote } from "@/lib/note-notify";
+import { isHandoff, itemDateFor, itemDraftSchema, type ItemDraft } from "@/lib/note-items";
 import { getAuthed, fail, type ActionResult } from "./helpers";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
@@ -27,6 +28,13 @@ const noteSchema = z.object({
   /** 依小孩拆分的段落（多個主角時）；未提供＝不拆 */
   parts: z.array(partSchema).max(10).optional(),
   learnAliases: z.array(aliasSchema).max(10).optional(),
+  /** 學習項目＋交接清單（0044）；未提供＝沒整理 */
+  items: z.array(itemDraftSchema).max(60).optional(),
+});
+
+const itemsSchema = z.object({
+  noteId: z.uuid(),
+  items: z.array(itemDraftSchema).max(60),
 });
 
 const partsSchema = z.object({
@@ -61,6 +69,49 @@ function partsError(message: string): string {
   // 尚未套 0017：note_parts 表不存在
   if (/note_parts/.test(message) && /exist|schema cache/i.test(message))
     return "依小孩拆分需先套用資料庫更新（0017），回饋本身已存好";
+  return message;
+}
+
+/**
+ * 覆寫某則回饋的學習項目＋交接清單（0044）；回傳錯誤訊息或 null。
+ * 日期用行程那天（台北）：明早提醒＝隔天。家長已勾過的不會因為老師重存而消失——重存只在老師改內容時發生，屆時重勾。
+ */
+async function writeItems(
+  supabase: DB,
+  noteId: string,
+  items: ItemDraft[],
+): Promise<string | null> {
+  const { data: note, error: nErr } = await supabase
+    .from("event_notes")
+    .select("event_id, events!inner(starts_at)")
+    .eq("id", noteId)
+    .maybeSingle();
+  if (nErr || !note) return itemsError(nErr?.message ?? "找不到這則回饋");
+  const startsAt = (note.events as unknown as { starts_at: string }).starts_at;
+  const lessonDate = new Date(startsAt).toLocaleDateString("sv-SE", { timeZone: "Asia/Taipei" });
+  const { error: delErr } = await supabase.from("note_items").delete().eq("note_id", noteId);
+  if (delErr) return itemsError(delErr.message);
+  if (items.length === 0) return null;
+  const { error } = await supabase.from("note_items").insert(
+    items.map((it, i) => ({
+      note_id: noteId,
+      event_id: note.event_id,
+      kind: it.kind,
+      student_contact_id: it.studentId,
+      subject: it.subject,
+      content: it.content,
+      item_date: itemDateFor(it.kind, lessonDate),
+      weekend_check: it.weekendCheck,
+      position: i,
+    })),
+  );
+  return error ? itemsError(error.message) : null;
+}
+
+function itemsError(message: string): string {
+  // 尚未套 0044：note_items 表不存在
+  if (/note_items/.test(message) && /exist|schema cache/i.test(message))
+    return "交接清單需先套用資料庫更新（0044），回饋本身已存好";
   return message;
 }
 
@@ -105,8 +156,12 @@ export async function createNoteAction(
     if (parsed.data.parts?.length) {
       partsWarning = await writeParts(supabase, note.id, parsed.data.parts);
     }
+    if (parsed.data.items?.length) {
+      const w = await writeItems(supabase, note.id, parsed.data.items);
+      if (w) partsWarning = partsWarning ? `${partsWarning}；${w}` : w;
+    }
     if (parsed.data.learnAliases?.length) await learnAliases(supabase, parsed.data.learnAliases);
-    // 不是擁有者寫的 → 推播給擁有者（Peggy 11/24）
+    // 不是擁有者寫的 → 推播給擁有者（Peggy 11/24）；有交接清單時改推「今日交接」給家長
     await notifyOwnerOfNote(note.id);
     revalidatePath("/", "layout");
     return { ok: true, data: { partsWarning } };
@@ -138,6 +193,37 @@ export async function deleteNoteAction(id: string): Promise<ActionResult> {
     const { error } = await supabase.from("event_notes").delete().eq("id", id);
     if (error) return fail(error.message);
     revalidatePath("/", "layout");
+    return { ok: true, data: undefined };
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "操作失敗");
+  }
+}
+
+/** 已存的回饋補整理／重整學習項目與交接清單（只有作者，RLS 把關） */
+export async function saveNoteItemsAction(input: unknown): Promise<ActionResult> {
+  const parsed = itemsSchema.safeParse(input);
+  if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "輸入有誤");
+  try {
+    const { supabase } = await getAuthed();
+    const err = await writeItems(supabase, parsed.data.noteId, parsed.data.items);
+    if (err) return fail(err);
+    // 補整理出交接清單 → 一樣推「今日交接」給家長
+    if (parsed.data.items.some((i) => isHandoff(i.kind))) await notifyOwnerOfNote(parsed.data.noteId);
+    revalidatePath("/", "layout");
+    return { ok: true, data: undefined };
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "操作失敗");
+  }
+}
+
+/** 家長勾「已簽／已提醒／知道了」或取消（只有擁有者、編輯者；資料庫函式把關） */
+export async function ackNoteItemAction(id: string, ack: boolean): Promise<ActionResult> {
+  if (!z.uuid().safeParse(id).success) return fail("參數有誤");
+  try {
+    const { supabase } = await getAuthed();
+    const { data, error } = await supabase.rpc("ack_note_item", { p_id: id, p_ack: ack });
+    if (error) return fail(itemsError(error.message));
+    if (!data) return fail("只有家長可以勾選");
     return { ok: true, data: undefined };
   } catch (e) {
     return fail(e instanceof Error ? e.message : "操作失敗");
