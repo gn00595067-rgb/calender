@@ -14,6 +14,8 @@ export type Profile = Tables<"profiles">;
 export interface AccessibleCalendar extends Calendar {
   effectiveRole: EffectiveRole;
   isOwned: boolean;
+  /** 被分享的分類：擁有者名稱（分類選單分組用，例如「代登給 ○○」） */
+  ownerName?: string;
 }
 
 /** 行程完整檢視（含關聯），供視圖與詳情使用 */

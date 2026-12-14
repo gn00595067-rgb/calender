@@ -50,10 +50,17 @@ export async function getAccessibleCalendars(
       .select("*")
       .in("id", [...roleById.keys()]);
 
+    const ownerIds = [...new Set((sharedCals ?? []).map((c) => c.owner_id))];
+    const { data: owners } = ownerIds.length
+      ? await supabase.from("profiles").select("id, display_name").in("id", ownerIds)
+      : { data: [] as { id: string; display_name: string }[] };
+    const ownerName = new Map((owners ?? []).map((p) => [p.id, p.display_name]));
+
     shared = (sharedCals ?? []).map((c) => ({
       ...c,
       effectiveRole: roleById.get(c.id) ?? "viewer",
       isOwned: false,
+      ownerName: ownerName.get(c.owner_id) || undefined,
     }));
   }
 
