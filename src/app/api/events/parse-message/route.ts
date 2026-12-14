@@ -113,6 +113,16 @@ ${body.text}`,
       subjectIds: m.subjectIds.filter((id) => validContact.has(id)),
       notes: m.notes.map((n) => n.trim()).filter(Boolean),
     },
+    // 議程拆成多筆（休息不列）；格式不對的丟掉
+    sessions: (out.sessions ?? [])
+      .filter((x) => x.title.trim() && YMD.test(x.date) && HM.test(x.start))
+      .map((x) => ({
+        title: x.title.trim(),
+        date: x.date,
+        start: x.start,
+        end: HM.test(x.end) && x.end > x.start ? x.end : "",
+      }))
+      .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start)),
     preps: out.preps
       .filter((p) => YMD.test(p.date) && p.title.trim())
       .map((p) => ({

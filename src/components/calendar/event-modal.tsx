@@ -69,7 +69,7 @@ import {
 import { utcToTaipeiWall, taipeiWallToUtcISO, twd } from "@/lib/date";
 import { addMinutesToWall, wallWeekday, diffMinutes } from "@/lib/wall-time";
 import { fetchEventsInRange, useSeriesStarts, type CalEvent } from "@/lib/client/events";
-import type { AccessibleCalendar } from "@/types/domain";
+import { CalendarOption, calendarGroups, keyerCalendarsOf, OwnCalendarHint } from "./calendar-groups";
 import { ConflictPrompt } from "./conflict-prompt";
 import { generateDates, occurrenceDates } from "@/lib/recurrence";
 import { applySubjectTitle, stripSubjectSuffix } from "@/lib/subject-title";
@@ -230,7 +230,7 @@ export function EventModal({
   );
   // 代登行程（0046）：幫別人 key 的分類排前面、新增時預設選它
   //（同事 12/14：選了自己帳號的「公事」，以為是老闆的「公司」，老闆那邊看不到）
-  const keyerCalendars = editableCalendars.filter((c) => c.effectiveRole === "keyer");
+  const keyerCalendars = keyerCalendarsOf(editableCalendars);
   const router = useRouter();
   const qc = useQueryClient();
   const [pending, startTransition] = useTransition();
@@ -1155,11 +1155,7 @@ export function EventModal({
                 )}
               />
               {/* 代登的人選到自己帳號的分類：提醒對方看不到 */}
-              {keyerCalendars.length > 0 && calendarById.get(calendarId)?.isOwned && (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
-                  這是你自己帳號的分類，{keyerCalendars[0].ownerName ?? "對方"}看不到；要幫{keyerCalendars[0].ownerName ?? "對方"}登，請選上面「代登」的分類。
-                </p>
-              )}
+              <OwnCalendarHint cals={editableCalendars} selectedId={calendarId} />
               {/* 防呆：分類跟老師的預設不同（同一位老師分類常選錯） */}
               {templateContact && templateCalendar && calendarId !== templateCalendar && (
                 <p className="flex flex-wrap items-center gap-x-2 text-xs text-amber-700 dark:text-amber-400">
@@ -2814,27 +2810,3 @@ function SeriesExtendField({
   );
 }
 
-/** 分類選單的一項：色點＋名稱；代登的分類標「代登」 */
-function CalendarOption({ c }: { c: AccessibleCalendar }) {
-  return (
-    <span className="flex items-center gap-2">
-      <span className="size-2.5 rounded-full" style={{ backgroundColor: c.color }} />
-      {c.name}
-      {c.effectiveRole === "keyer" && (
-        <span className="rounded bg-violet-100 px-1.5 text-[10px] font-semibold text-violet-800 dark:bg-violet-950 dark:text-violet-200">
-          代登{c.ownerName ? `・${c.ownerName}` : ""}
-        </span>
-      )}
-    </span>
-  );
-}
-
-/** 有代登分類時分組：代登給誰（排前面）→ 其他被分享的 → 我自己的 */
-function calendarGroups(cals: AccessibleCalendar[]): { label: string; items: AccessibleCalendar[] }[] {
-  const groups = new Map<string, AccessibleCalendar[]>();
-  const add = (label: string, c: AccessibleCalendar) => groups.set(label, [...(groups.get(label) ?? []), c]);
-  for (const c of cals.filter((x) => x.effectiveRole === "keyer")) add(`幫${c.ownerName ?? "對方"}登（對方看得到）`, c);
-  for (const c of cals.filter((x) => !x.isOwned && x.effectiveRole !== "keyer")) add("被分享的分類", c);
-  for (const c of cals.filter((x) => x.isOwned)) add("我自己的（只有我看得到）", c);
-  return [...groups.entries()].map(([label, items]) => ({ label, items }));
-}
