@@ -57,6 +57,9 @@ interface Prep {
   source: string;
 }
 
+/** iPhone 的 date／time 欄位有自己的最小寬度、會撐出格子：拿掉原生外觀、強制填滿格子 */
+const iosField = "block w-full min-w-0 appearance-none [&::-webkit-date-and-time-value]:text-left";
+
 const selectCls =
   "h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -368,10 +371,14 @@ export function PasteMessageDialog() {
                             <Checkbox checked={x.on} onCheckedChange={(c) => set({ on: !!c })} />
                             <Input value={x.title} onChange={(e) => set({ title: e.target.value })} />
                           </label>
-                          <div className="grid grid-cols-3 gap-2 pl-6">
-                            <Input type="date" className="min-w-0" value={x.date} onChange={(e) => set({ date: e.target.value })} />
-                            <Input type="time" className="min-w-0" value={x.start} onChange={(e) => set({ start: e.target.value })} />
-                            <Input type="time" className="min-w-0" value={x.end} onChange={(e) => set({ end: e.target.value })} />
+                          {/* iPhone 的日期、時間欄比較寬，三欄同一列會疊在一起（同事 12/14）：日期一行、開始～結束一行 */}
+                          <div className="space-y-2 pl-6">
+                            <Input type="date" className={iosField} value={x.date} onChange={(e) => set({ date: e.target.value })} />
+                            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+                              <Input type="time" className={iosField} value={x.start} onChange={(e) => set({ start: e.target.value })} />
+                              <span className="text-xs text-muted-foreground">到</span>
+                              <Input type="time" className={iosField} value={x.end} onChange={(e) => set({ end: e.target.value })} />
+                            </div>
                           </div>
                         </div>
                       );
@@ -382,15 +389,15 @@ export function PasteMessageDialog() {
                 <div className={cn("grid grid-cols-2 gap-2 sm:grid-cols-3", agenda && "hidden")}>
                   <div className="col-span-2 space-y-1 sm:col-span-1">
                     <Label className="text-xs">日期</Label>
-                    <Input type="date" className="min-w-0" value={main.date} onChange={(e) => setMain({ ...main, date: e.target.value })} />
+                    <Input type="date" className={iosField} value={main.date} onChange={(e) => setMain({ ...main, date: e.target.value })} />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">開始（空白＝整日）</Label>
-                    <Input type="time" className="min-w-0" value={main.start} onChange={(e) => setMain({ ...main, start: e.target.value })} />
+                    <Input type="time" className={iosField} value={main.start} onChange={(e) => setMain({ ...main, start: e.target.value })} />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">結束</Label>
-                    <Input type="time" className="min-w-0" value={main.end} disabled={!main.start} onChange={(e) => setMain({ ...main, end: e.target.value })} />
+                    <Input type="time" className={iosField} value={main.end} disabled={!main.start} onChange={(e) => setMain({ ...main, end: e.target.value })} />
                   </div>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
@@ -462,14 +469,14 @@ export function PasteMessageDialog() {
                     <div className="grid grid-cols-2 items-center gap-2 pl-6">
                       <Input
                         type="date"
-                        className="min-w-0"
+                        className={iosField}
                         value={p.date}
                         onChange={(e) => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, date: e.target.value } : x)))}
                       />
                       {p.showTime ? (
                         <Input
                           type="time"
-                          className="min-w-0"
+                          className={iosField}
                           value={p.time || "09:00"}
                           onChange={(e) => setPreps((ps) => ps.map((x) => (x.key === p.key ? { ...x, time: e.target.value } : x)))}
                         />
