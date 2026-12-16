@@ -12,7 +12,7 @@ import { PageHeader } from "@/components/app/page-header";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/app/states";
 import { Button } from "@/components/ui/button";
 import { useAppData } from "@/components/app/app-data";
-import { PctBar, ReportCard } from "@/components/tutor/report-card";
+import { MasteryBadge, PctBar, ReportCard } from "@/components/tutor/report-card";
 import { Chips } from "@/components/tutor/fields";
 import {
   deleteReport,
@@ -26,7 +26,7 @@ import {
   useUnits,
   type TutorReport,
 } from "@/lib/client/tutor";
-import { absorptionTrends, hoursByTeacher, latestProgress, todos, type TrendPoint } from "@/lib/tutor-stats";
+import { absorptionTrends, hoursByTeacher, latestProgress, masteryByUnit, todos, type TrendPoint } from "@/lib/tutor-stats";
 import { hoursText, SUBJECTS, WORK_CATEGORIES } from "@/lib/tutor";
 import { taipeiTodayStr, twd } from "@/lib/date";
 import { cn } from "@/lib/utils";
@@ -265,6 +265,7 @@ function ReportTab({
   const hours = hoursByTeacher(monthReports);
   const progress = latestProgress(all);
   const trends = absorptionTrends(all);
+  const mastery = masteryByUnit(all);
 
   return (
     <div className="space-y-4">
@@ -375,7 +376,64 @@ function ReportTab({
         <p className="mt-2 text-xs text-muted-foreground">金額只有家長看得到；家庭老師各工作類別的時薪在「人物管理 → 老師設定」。</p>
       </section>
 
-      {/* 吸收程度趨勢 */}
+      {/* 單元成績表：專科老師的掌握程度＋練習卷獨立答對 */}
+      <section className="rounded-xl border bg-card p-3">
+        <h2 className="mb-2 font-semibold">各單元掌握程度（近半年）</h2>
+        {students.length === 0 || mastery.size === 0 ? (
+          <p className="text-sm text-muted-foreground">老師還沒填掌握程度</p>
+        ) : (
+          <div className="space-y-4">
+            {students.map((s) => {
+              const rows = mastery.get(s.id);
+              if (!rows?.length) return null;
+              return (
+                <div key={s.id}>
+                  <div className="mb-1 font-semibold">{s.name}</div>
+                  <div className="divide-y">
+                    {rows.map((row) => {
+                      const last = row.points[row.points.length - 1];
+                      const prev = row.points.length > 1 ? row.points[row.points.length - 2] : null;
+                      const up =
+                        prev &&
+                        (last.mastery > prev.mastery ||
+                          (last.total > 0 && prev.total > 0 && last.solo / last.total > prev.solo / prev.total));
+                      const sheet = [...row.points].reverse().find((p) => p.total > 0);
+                      return (
+                        <div key={`${row.subject}|${row.unit}`} className="space-y-0.5 py-1.5 text-sm">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="font-medium">
+                              {row.subject} {row.unit}
+                            </span>
+                            <MasteryBadge level={last.mastery} />
+                            {up && <span className="text-xs font-semibold text-emerald-600">↑ 進步</span>}
+                            <span className="ml-auto text-xs text-muted-foreground">
+                              {row.points.length} 堂・{last.date.slice(5).replace("-", "/")}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                            {row.points.length > 1 && <span>歷程 {row.points.map((p) => p.mastery).join("→")}</span>}
+                            {sheet && (
+                              <span>
+                                練習卷獨立答對 {sheet.solo}／{sheet.total}（總答對 {sheet.right}）
+                              </span>
+                            )}
+                            {last.stuck && <span>卡住：{last.stuck}</span>}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <p className="mt-2 text-xs text-muted-foreground">
+          掌握程度：4 熟練掌握、3 基本掌握、2 需要引導、1 尚未掌握。「獨立答對」是沒有提示、示範就做對的題數。
+        </p>
+      </section>
+
+      {/* 吸收程度趨勢（家庭老師每日回報） */}
       <section className="rounded-xl border bg-card p-3">
         <h2 className="mb-2 font-semibold">吸收程度趨勢（近半年）</h2>
         {students.length === 0 || trends.size === 0 ? (

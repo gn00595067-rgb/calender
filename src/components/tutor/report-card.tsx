@@ -6,7 +6,7 @@ import { AlertTriangle, CalendarCheck, Loader2, MessageSquare, Pencil, Trash2 } 
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { asDaily, asLesson, hoursText, projectProgressText } from "@/lib/tutor";
+import { asDaily, asLesson, hoursText, masteryLabel, projectProgressText, sheetText } from "@/lib/tutor";
 import { PhotoGrid } from "./photos";
 import { addComment, deleteComment, useComments, type TutorReport } from "@/lib/client/tutor";
 import { D } from "@/lib/date";
@@ -30,6 +30,27 @@ export function PctBar({ value }: { value: number }) {
         />
       </span>
       <span className="text-sm font-semibold tabular-nums">{value}%</span>
+    </span>
+  );
+}
+
+/** 掌握程度徽章：4 綠、3 淺綠、2 黃、1 紅 */
+export function MasteryBadge({ level }: { level: number | null }) {
+  if (!level) return null;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold",
+        level >= 4
+          ? "bg-emerald-600 text-white"
+          : level === 3
+            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+            : level === 2
+              ? "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+              : "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300",
+      )}
+    >
+      {level} {masteryLabel(level)}
     </span>
   );
 }
@@ -127,25 +148,23 @@ function LessonBody({ report, studentName }: { report: TutorReport; studentName:
   const c = asLesson(report.content);
   return (
     <div className="space-y-2">
-      <div className="space-y-1">
-        <Row label="型式">{[report.mode, c.lessonType].filter(Boolean).join("・")}</Row>
-        <Row label="單元">{c.unit}</Row>
-        <Row label="教學重點">{c.focus}</Row>
-        <Row label="教材頁碼">{c.materials}</Row>
-        <Row label="教學方式">{c.method}</Row>
-      </div>
+      <Row label="單元">{c.units.join("、")}</Row>
       {c.students.map((f) => (
         <div key={f.id} className="space-y-1 rounded-lg bg-muted/40 p-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold">{studentName(f.id)}</span>
-            <PctBar value={f.absorption} />
-            {f.score && <span className="text-sm">測驗 {f.score} 分</span>}
+            <MasteryBadge level={f.mastery} />
           </div>
-          <Row label="表現">{f.performance}</Row>
-          <Row label="錯誤類型">{[...f.errors, f.errorNote].filter(Boolean).join("、")}</Row>
-          <Row label="下次加強">{f.nextFocus}</Row>
+          <Row label="練習卷">{sheetText(f)}</Row>
+          <Row label="卡住">{f.stuck}</Row>
         </div>
       ))}
+      <div className="space-y-1">
+        <Row label="下次接著做">{c.nextStep}</Row>
+        <Row label="考前加強">{c.examFocus}</Row>
+        <Row label="家裡幫忙練">{c.homePractice}</Row>
+        <Row label="補充">{c.extra}</Row>
+      </div>
       <PhotoGrid paths={c.photos.map((p) => p.path)} />
     </div>
   );

@@ -1,17 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { CalendarCheck, Loader2 } from "lucide-react";
+import { CalendarCheck, Loader2, Plus } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Choice, Chips, Field, Percent, Text, TimeRange } from "./fields";
+import { Chips, Choice, Count, Field, Section, Text, TimeRange } from "./fields";
 import { PhotoField, initPhotos, type PhotoState } from "./photos";
 import {
-  ERROR_TYPES,
-  LESSON_TYPES,
-  MODES,
+  MASTERY_LEVELS,
   SUBJECTS,
   asLesson,
   checkLesson,
@@ -22,12 +20,21 @@ import {
   type LessonContent,
   type StudentFeedback,
 } from "@/lib/tutor";
-import { saveReport, useTeacherLessonsOn, useUnits, type TutorProfile, type TutorReport } from "@/lib/client/tutor";
+import {
+  saveReport,
+  useTeacherLessonsOn,
+  useTutorReports,
+  useUnits,
+  type TutorProfile,
+  type TutorReport,
+} from "@/lib/client/tutor";
 import { taipeiTodayStr, utcToTaipeiWall } from "@/lib/date";
+import { cn } from "@/lib/utils";
 
 /**
- * 專科老師上課紀錄（數學、國文…）：共用欄位＋上課內容＋每位學生的回饋。
- * 選了日期後，若行事曆那天有這位老師的課，可一鍵帶入時間並連到那堂課。
+ * 專科老師上課紀錄（數學…）：點單元 → 每個小孩點掌握程度、填練習卷題數、寫卡住的地方 → 送出。
+ * 敘述收在「補充」；選了日期後，若行事曆那天有這位老師的課，可一鍵帶入時間並連到那堂課。
+ * spec：docs/specs/老師回饋-結構化評分.md
  */
 export function LessonForm({
   profile,
@@ -49,19 +56,37 @@ export function LessonForm({
   const [subject, setSubject] = useState(report?.subject ?? (subjects.length === 1 ? subjects[0] : ""));
   const [start, setStart] = useState(report?.start_time?.slice(0, 5) ?? "");
   const [end, setEnd] = useState(report?.end_time?.slice(0, 5) ?? "");
-  const [mode, setMode] = useState(report?.mode ?? (allStudentIds.length > 1 ? "1 對 2" : "1 對 1"));
   const [studentIds, setStudentIds] = useState<string[]>(report?.student_ids ?? allStudentIds);
   const [eventId, setEventId] = useState<string | null>(report?.event_id ?? null);
   const [content, setContent] = useState<LessonContent>(() =>
     report ? asLesson(report.content) : emptyLesson(allStudentIds),
   );
+  const [newUnit, setNewUnit] = useState("");
   const [saving, setSaving] = useState(false);
   const [photos, setPhotos] = useState<PhotoState>(() => initPhotos(content.photos, "lesson"));
   // 家長建好的課本單元清單（沒建就只能手打）
   const unitOptions = useUnits(profile.ownerId).data?.get(subject) ?? [];
+  const unitChips = [...unitOptions, ...content.units.filter((u) => !unitOptions.includes(u))];
 
   const lessonsQ = useTeacherLessonsOn(date, true);
   const lessons = lessonsQ.data ?? [];
+
+  // 每個小孩以前寫過的「卡住的地方」（新的在前、不重複），點一下帶入
+  const pastQ = useTutorReports({ mine: profile.contactId });
+  const pastStuck = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const r of pastQ.data ?? []) {
+      if (r.kind !== "lesson" || r.id === report?.id) continue;
+      for (const f of asLesson(r.content).students) {
+        const s = f.stuck.trim();
+        if (!s) continue;
+        const list = m.get(f.id) ?? [];
+        if (!list.includes(s) && list.length < 6) list.push(s);
+        m.set(f.id, list);
+      }
+    }
+    return m;
+  }, [pastQ.data, report?.id]);
 
   const setStudents = (ids: string[]) => {
     setStudentIds(ids);
@@ -70,16 +95,22 @@ export function LessonForm({
       ...c,
       students: ids.map((id) => c.students.find((f) => f.id === id) ?? emptyFeedback(id)),
     }));
-    if (ids.length === 1) setMode("1 對 1");
-    if (ids.length >= 2) setMode("1 對 2");
   };
   const setFeedback = (id: string, patch: Partial<StudentFeedback>) =>
     setContent((c) => ({ ...c, students: c.students.map((f) => (f.id === id ? { ...f, ...patch } : f)) }));
+  const addUnit = () => {
+    const u = newUnit.trim();
+    if (u && !content.units.includes(u)) setContent({ ...content, units: [...content.units, u] });
+    setNewUnit("");
+  };
 
   const minutes = spanMinutes(start, end);
 
   async function submit() {
-    const problem = checkLesson({ subject, date, start, end, mode, studentIds, content, studentName: nameOf });
+    // 輸入框裡打了單元但沒按「加入」也算
+    const typed = newUnit.trim();
+    const final = typed && !content.units.includes(typed) ? { ...content, units: [...content.units, typed] } : content;
+    const problem = checkLesson({ subject, date, start, end, studentIds, content: final, studentName: nameOf });
     if (problem) return void toast.error(problem);
     setSaving(true);
     const res = await saveReport({
@@ -91,12 +122,12 @@ export function LessonForm({
       subject,
       start,
       end,
-      mode,
+      mode: studentIds.length >= 2 ? "1 對 2" : "1 對 1",
       studentIds,
       eventId,
       prevEventId: report?.event_id ?? null,
       prevEventNoteId: report?.event_note_id ?? null,
-      content: content as unknown as Record<string, unknown>,
+      content: final as unknown as Record<string, unknown>,
       newPhotos: photos.added.map((file) => ({ file, section: "lesson" as const })),
       removedPaths: photos.removed,
       minutes,
@@ -169,87 +200,142 @@ export function LessonForm({
             }}
           />
         </Field>
-        <Field label="科目" required>
-          <Choice options={subjects} value={subject} onChange={setSubject} />
-        </Field>
+        {subjects.length > 1 && (
+          <Field label="科目" required>
+            <Choice options={subjects} value={subject} onChange={setSubject} />
+          </Field>
+        )}
         <Field label="上課學生" required>
           <Chips options={allStudentIds} value={studentIds} onChange={setStudents} labelOf={nameOf} />
         </Field>
-        <Field label="上課型式" required>
-          <Choice options={MODES} value={mode} onChange={setMode} />
+        <Field label="今天上的單元" required hint="可以選多個">
+          {unitChips.length > 0 && (
+            <Chips
+              options={unitChips}
+              value={content.units}
+              onChange={(units) => setContent({ ...content, units })}
+            />
+          )}
+          <div className="flex gap-2 pt-1">
+            <Input
+              value={newUnit}
+              onChange={(e) => setNewUnit(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addUnit();
+                }
+              }}
+              placeholder="例：單元八 活動 1、2"
+              className="h-11 flex-1 text-base"
+            />
+            <Button type="button" variant="outline" className="h-11" onClick={addUnit} disabled={!newUnit.trim()}>
+              <Plus className="size-4" />
+              加入
+            </Button>
+          </div>
         </Field>
       </div>
+
+      {content.students.map((f) => {
+        const right = f.solo + f.hinted + f.shown;
+        const past = (pastStuck.get(f.id) ?? []).filter((s) => s !== f.stuck.trim());
+        return (
+          <div key={f.id} className="space-y-4 rounded-xl border bg-card p-3">
+            <div className="font-semibold">{nameOf(f.id)}</div>
+            <Field label="掌握程度" required>
+              <div className="grid gap-1.5">
+                {MASTERY_LEVELS.map((m) => {
+                  const on = f.mastery === m.level;
+                  return (
+                    <button
+                      key={m.level}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setFeedback(f.id, { mastery: on ? null : m.level })}
+                      className={cn(
+                        "flex min-h-12 items-center gap-3 rounded-lg border px-3 py-2 text-left transition",
+                        on ? "border-primary bg-primary/10" : "hover:bg-accent",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "inline-flex size-7 shrink-0 items-center justify-center rounded-full text-sm font-bold",
+                          on ? "bg-primary text-primary-foreground" : "bg-muted",
+                        )}
+                      >
+                        {m.level}
+                      </span>
+                      <span className="min-w-0">
+                        <span className={cn("block font-medium", on && "text-primary")}>{m.label}</span>
+                        <span className="block text-xs text-muted-foreground">{m.desc}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
+            <Field label="練習卷" hint="沒有練習卷就跳過">
+              <div className="space-y-1.5">
+                <Count label="共幾題" value={f.total} onChange={(total) => setFeedback(f.id, { total })} />
+                {f.total > 0 && (
+                  <>
+                    <Count label="獨立答對" value={f.solo} onChange={(solo) => setFeedback(f.id, { solo })} />
+                    <Count label="提示後答對" value={f.hinted} onChange={(hinted) => setFeedback(f.id, { hinted })} />
+                    <Count label="示範後答對" value={f.shown} onChange={(shown) => setFeedback(f.id, { shown })} />
+                    <div className={cn("text-sm", right > f.total ? "text-red-600" : "text-muted-foreground")}>
+                      總答對 {right}／{f.total}
+                      {right > f.total && "（比總題數多，請再確認）"}
+                    </div>
+                  </>
+                )}
+              </div>
+            </Field>
+            <Field label="卡住的地方">
+              <Text value={f.stuck} onChange={(stuck) => setFeedback(f.id, { stuck })} placeholder="例：單位換算，一星期要換算成 7 天" />
+              {past.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <span className="self-center text-xs text-muted-foreground">以前寫過：</span>
+                  {past.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => setFeedback(f.id, { stuck: s })}
+                      className="min-h-9 rounded-full border border-dashed px-3 text-left text-sm hover:bg-accent"
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </Field>
+          </div>
+        );
+      })}
 
       <div className="space-y-4 rounded-xl border bg-card p-3">
-        <div className="font-semibold">上課內容</div>
-        <Field label="課程類型" required>
-          <Choice
-            options={LESSON_TYPES}
-            value={content.lessonType}
-            onChange={(v) => setContent({ ...content, lessonType: v })}
-          />
+        <Field label="下次接著做">
+          <Text value={content.nextStep} onChange={(nextStep) => setContent({ ...content, nextStep })} placeholder="例：兩步驟題再練一回" />
         </Field>
-        <Field label="單元" required>
-          <Text value={content.unit} onChange={(v) => setContent({ ...content, unit: v })} placeholder="例：數學第三～五單元；國語第五課" />
-          {unitOptions.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {unitOptions.map((u) => (
-                <button
-                  key={u}
-                  type="button"
-                  onClick={() => setContent({ ...content, unit: u })}
-                  className={
-                    "min-h-9 rounded-full border px-3 text-sm " +
-                    (content.unit === u ? "border-primary bg-primary/10 text-primary" : "hover:bg-accent")
-                  }
-                >
-                  {u}
-                </button>
-              ))}
-            </div>
-          )}
-        </Field>
-        <Field label="教學重點" required>
-          <Text multiline value={content.focus} onChange={(v) => setContent({ ...content, focus: v })} placeholder="例：第三～五單元重點概念與應用題型" />
-        </Field>
-        <Field label="使用教材／頁碼">
-          <Text value={content.materials} onChange={(v) => setContent({ ...content, materials: v })} placeholder="例：第五課評量 p.32–35" />
-        </Field>
-        <Field label="教學方式">
-          <Text value={content.method} onChange={(v) => setContent({ ...content, method: v })} placeholder="例：不主動引導，先讓孩子獨立解題" />
+        <Field label="考前要加強">
+          <Text value={content.examFocus} onChange={(examFocus) => setContent({ ...content, examFocus })} placeholder="例：題目沒給的條件要自己換算" />
         </Field>
       </div>
 
-      {content.students.map((f) => (
-        <div key={f.id} className="space-y-4 rounded-xl border bg-card p-3">
-          <div className="font-semibold">{nameOf(f.id)} 的回饋</div>
-          <Field label="吸收程度" required hint="依本次測驗／練習評估">
-            <Percent value={f.absorption} onChange={(v) => setFeedback(f.id, { absorption: v })} />
-          </Field>
-          <Field label="測驗分數" hint="有測驗才填">
-            <Input
-              inputMode="decimal"
-              value={f.score}
-              onChange={(e) => setFeedback(f.id, { score: e.target.value })}
-              className="h-11 w-32 text-base"
-            />
-          </Field>
-          <Field label="表現說明" required>
-            <Text multiline value={f.performance} onChange={(v) => setFeedback(f.id, { performance: v })} placeholder="例：表現穩定，能寫出正確計算過程" />
-          </Field>
-          <Field label="錯誤類型">
-            <Chips options={ERROR_TYPES} value={f.errors} onChange={(v) => setFeedback(f.id, { errors: v })} />
-            <Text value={f.errorNote} onChange={(v) => setFeedback(f.id, { errorNote: v })} placeholder="其他錯誤（選填）" />
-          </Field>
-          <Field label="下次加強重點" required>
-            <Text multiline value={f.nextFocus} onChange={(v) => setFeedback(f.id, { nextFocus: v })} placeholder="例：圈出條件、列出算式、計算並檢查" />
-          </Field>
-        </div>
-      ))}
+      <Section title="請家裡幫忙練（選填）" filled={content.homePractice ? "已填" : undefined} defaultOpen={!!content.homePractice}>
+        <Text
+          value={content.homePractice}
+          onChange={(homePractice) => setContent({ ...content, homePractice })}
+          placeholder="例：每天 2 題兩步驟應用題"
+        />
+      </Section>
+      <Section title="補充（選填）" filled={content.extra ? "已填" : undefined} defaultOpen={!!content.extra}>
+        <Text multiline value={content.extra} onChange={(extra) => setContent({ ...content, extra })} placeholder="想寫再寫" />
+      </Section>
 
       <div className="space-y-2 rounded-xl border bg-card p-3">
         <div className="font-semibold">
-          附件照片 <span className="text-xs font-normal text-muted-foreground">考卷、課本、作業，可多張</span>
+          練習卷照片 <span className="text-xs font-normal text-muted-foreground">選填，可多張</span>
         </div>
         <PhotoField state={photos} onChange={setPhotos} />
       </div>

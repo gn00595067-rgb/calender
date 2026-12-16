@@ -235,7 +235,7 @@ async function saveReportCore(
   const noteBody = wantNote
     ? {
         content: lessonNoteText(x.subject!, x.content as unknown as LessonContent, x.studentName),
-        progress_label: (x.content as { unit?: string }).unit || null,
+        progress_label: (x.content as unknown as LessonContent).units?.join("、") || null,
       }
     : null;
 

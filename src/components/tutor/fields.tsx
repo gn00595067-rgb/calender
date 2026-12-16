@@ -126,6 +126,48 @@ export function Percent({ value, onChange }: { value: number; onChange: (v: numb
   );
 }
 
+/** 題數：− 數字 ＋（手機上比打字好按） */
+export function Count({
+  label,
+  value,
+  onChange,
+  max,
+}: {
+  label: string;
+  value: number;
+  onChange: (v: number) => void;
+  max?: number;
+}) {
+  const btn = "inline-flex size-10 items-center justify-center rounded-lg border text-lg hover:bg-accent disabled:opacity-40";
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-20 shrink-0 text-sm">{label}</span>
+      <button type="button" className={btn} aria-label={`${label}減一`} disabled={value <= 0} onClick={() => onChange(value - 1)}>
+        −
+      </button>
+      <Input
+        inputMode="numeric"
+        value={value ? String(value) : ""}
+        placeholder="0"
+        onChange={(e) => {
+          const n = Number(e.target.value.replace(/\D/g, "") || 0);
+          onChange(max != null ? Math.min(n, max) : Math.min(n, 999));
+        }}
+        className="h-10 w-16 text-center text-base tabular-nums"
+      />
+      <button
+        type="button"
+        className={btn}
+        aria-label={`${label}加一`}
+        disabled={max != null && value >= max}
+        onClick={() => onChange(value + 1)}
+      >
+        ＋
+      </button>
+    </div>
+  );
+}
+
 export function TimeRange({
   start,
   end,

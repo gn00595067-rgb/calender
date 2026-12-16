@@ -60,7 +60,7 @@ export function latestProgress(reports: TutorReport[]): ProgressRow[] {
   for (const r of reports) {
     if (r.kind === "lesson" && r.subject) {
       const c = asLesson(r.content);
-      if (c.unit) put({ subject: r.subject, unit: c.unit, date: r.report_date, teacherName: r.teacher_name });
+      if (c.units.length) put({ subject: r.subject, unit: c.units.join("、"), date: r.report_date, teacherName: r.teacher_name });
     } else if (r.kind === "daily") {
       const c = asDaily(r.content);
       for (const v of c.reviews) put({ subject: v.subject, unit: v.unit, date: r.report_date, teacherName: r.teacher_name });
@@ -76,7 +76,7 @@ export interface TrendPoint {
   unit: string;
 }
 
-/** 學生 id → 科目 → 依日期排序的吸收程度 */
+/** 學生 id → 科目 → 依日期排序的吸收程度（家庭老師每日回報；專科老師改用掌握程度，見 masteryByUnit） */
 export function absorptionTrends(reports: TutorReport[]): Map<string, Map<string, TrendPoint[]>> {
   const out = new Map<string, Map<string, TrendPoint[]>>();
   const add = (sid: string, subject: string, p: TrendPoint) => {
@@ -85,10 +85,7 @@ export function absorptionTrends(reports: TutorReport[]): Map<string, Map<string
     out.set(sid, bySub);
   };
   for (const r of reports) {
-    if (r.kind === "lesson" && r.subject) {
-      const c = asLesson(r.content);
-      for (const f of c.students) add(f.id, r.subject, { date: r.report_date, value: f.absorption, unit: c.unit });
-    } else if (r.kind === "daily") {
+    if (r.kind === "daily") {
       const c = asDaily(r.content);
       for (const v of c.reviews)
         for (const [sid, val] of Object.entries(v.absorption)) add(sid, v.subject, { date: r.report_date, value: val, unit: v.unit });
@@ -99,6 +96,59 @@ export function absorptionTrends(reports: TutorReport[]): Map<string, Map<string
   }
   for (const bySub of out.values()) for (const pts of bySub.values()) pts.sort((a, b) => a.date.localeCompare(b.date));
   return out;
+}
+
+export interface MasteryPoint {
+  date: string;
+  mastery: number;
+  total: number;
+  solo: number;
+  right: number;
+  stuck: string;
+}
+
+export interface MasteryRow {
+  subject: string;
+  unit: string;
+  /** 依日期排序，同一天同單元多筆照時間順序 */
+  points: MasteryPoint[];
+}
+
+/**
+ * 單元成績表：學生 id → 每個（科目, 單元）的掌握程度歷程。
+ * 一堂課上多個單元時，每個單元各記一次。依最近上課日排序（新的在前）。
+ * spec：docs/specs/老師回饋-結構化評分.md §3
+ */
+export function masteryByUnit(reports: TutorReport[]): Map<string, MasteryRow[]> {
+  const out = new Map<string, Map<string, MasteryRow>>();
+  const lessons = reports
+    .filter((r) => r.kind === "lesson" && r.subject)
+    .sort((a, b) => a.report_date.localeCompare(b.report_date) || (a.start_time ?? "").localeCompare(b.start_time ?? ""));
+  for (const r of lessons) {
+    const c = asLesson(r.content);
+    for (const f of c.students) {
+      if (!f.mastery) continue;
+      const rows = out.get(f.id) ?? new Map<string, MasteryRow>();
+      for (const unit of c.units) {
+        const key = `${r.subject}|${unit}`;
+        const row = rows.get(key) ?? { subject: r.subject!, unit, points: [] };
+        row.points.push({
+          date: r.report_date,
+          mastery: f.mastery,
+          total: f.total,
+          solo: f.solo,
+          right: f.solo + f.hinted + f.shown,
+          stuck: f.stuck,
+        });
+        rows.set(key, row);
+      }
+      out.set(f.id, rows);
+    }
+  }
+  const last = (row: MasteryRow) => row.points[row.points.length - 1].date;
+  return new Map(
+    [...out.entries()].map(([sid, rows]) => [sid, [...rows.values()].sort((a, b) => last(b).localeCompare(last(a)))]),
+  );
 }
 
 export interface TodoItem {

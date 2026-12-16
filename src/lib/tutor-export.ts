@@ -3,7 +3,7 @@
  * 上課紀錄每位學生一列；每日回報一天一列，內容摘要成文字。
  * spec：docs/specs/家教老師填報.md
  */
-import { asDaily, asLesson, projectProgressText } from "@/lib/tutor";
+import { asDaily, asLesson, masteryLabel, projectProgressText } from "@/lib/tutor";
 import type { TutorReport } from "@/lib/client/tutor";
 
 const HEAD = [
@@ -15,15 +15,18 @@ const HEAD = [
   "時數",
   "工作類別時數",
   "上課型式",
-  "課程類型",
   "單元",
-  "教學重點",
   "學生",
-  "吸收程度",
-  "測驗分數",
-  "表現說明",
-  "錯誤類型",
-  "下次加強",
+  "掌握程度",
+  "練習卷總題數",
+  "獨立答對",
+  "提示後答對",
+  "示範後答對",
+  "卡住的地方",
+  "下次接著做",
+  "考前要加強",
+  "請家裡幫忙練",
+  "補充",
   "每日回報摘要",
   "照片數",
   "最後修改",
@@ -49,17 +52,20 @@ export function reportsCsv(reports: TutorReport[], studentName: (id: string) => 
     const edited = Date.parse(r.updated_at) - Date.parse(r.created_at) > 60_000 ? r.updated_at.slice(0, 16).replace("T", " ") : "";
     if (r.kind === "lesson") {
       const c = asLesson(r.content);
-      const base = [r.report_date, r.teacher_name, "上課紀錄", r.subject, time, hrs(r.minutes), cats, r.mode, c.lessonType, c.unit, c.focus];
+      const base = [r.report_date, r.teacher_name, "上課紀錄", r.subject, time, hrs(r.minutes), cats, r.mode, c.units.join("、")];
       const studentsRows = c.students.length ? c.students : [null];
       for (const f of studentsRows) {
+        const sheet = f?.total ? [f.total, f.solo, f.hinted, f.shown] : ["", "", "", ""];
         rows.push([
           ...base,
           f ? studentName(f.id) : "",
-          f ? `${f.absorption}%` : "",
-          f?.score ?? "",
-          f?.performance ?? "",
-          f ? [...f.errors, f.errorNote].filter(Boolean).join("、") : "",
-          f?.nextFocus ?? "",
+          f?.mastery ? `${f.mastery} ${masteryLabel(f.mastery)}` : "",
+          ...sheet,
+          f?.stuck ?? "",
+          c.nextStep,
+          c.examFocus,
+          c.homePractice,
+          c.extra,
           "",
           c.photos.length || "",
           edited,
@@ -94,16 +100,8 @@ export function reportsCsv(reports: TutorReport[], studentName: (id: string) => 
         c.segments.map((s) => `${s.start}-${s.end}`).join("；"),
         hrs(r.minutes),
         cats,
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
+        // 上課紀錄專用欄位（上課型式～補充）留空
+        ...Array<string>(13).fill(""),
         parts.join("\n"),
         c.photos.length || "",
         edited,

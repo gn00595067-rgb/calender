@@ -4,9 +4,22 @@
  */
 
 export const SUBJECTS = ["數學", "國文", "社會", "自然", "英文 CET", "英文 FET", "其他"] as const;
-export const LESSON_TYPES = ["新進度", "複習", "評量練習", "模擬考"] as const;
 export const MODES = ["1 對 1", "1 對 2"] as const;
-export const ERROR_TYPES = ["審題不清", "計算粗心", "單位換算", "概念混淆"] as const;
+
+/**
+ * 掌握程度四級（數學老師 12/15 自己提的定義）。
+ * spec：docs/specs/老師回饋-結構化評分.md
+ */
+export const MASTERY_LEVELS = [
+  { level: 4, label: "熟練掌握", desc: "能獨立完成，也能應用到不同題型" },
+  { level: 3, label: "基本掌握", desc: "能獨立完成基本題，變化題仍需練習" },
+  { level: 2, label: "需要引導", desc: "經過提示或引導後可以完成" },
+  { level: 1, label: "尚未掌握", desc: "需要重新講解概念並示範" },
+] as const;
+
+export const masteryLabel = (n: number | null | undefined) =>
+  MASTERY_LEVELS.find((m) => m.level === n)?.label ?? "";
+
 export const WORK_CATEGORIES = ["教學統籌", "行政跑腿", "外傭教學"] as const;
 export const HOMEWORK_STATUS = ["已完成並檢查", "已完成未檢查", "未完成"] as const;
 export const ENGLISH_ITEMS = ["單字", "課文", "My View", "文法", "練習卷"] as const;
@@ -27,22 +40,25 @@ export const SCHEDULE_RESPONSIBLE = ["數學老師", "國文老師", "家庭老�
 /** 學生回饋（專科老師，每位學生一份） */
 export interface StudentFeedback {
   id: string;
-  absorption: number; // 0–100
-  score: string; // 有測驗才填
-  performance: string;
-  errors: string[];
-  errorNote: string;
-  nextFocus: string;
+  /** 掌握程度 1–4；null＝還沒點 */
+  mastery: number | null;
+  /** 練習卷：共幾題（0＝今天沒有練習卷）；答對依作答方式分三種 */
+  total: number;
+  solo: number;
+  hinted: number;
+  shown: number;
+  /** 卡住的地方（一句話） */
+  stuck: string;
 }
 
 /** 專科老師上課紀錄的內容 */
 export interface LessonContent {
-  lessonType: string;
-  unit: string;
-  focus: string;
-  materials: string;
-  method: string;
+  units: string[];
   students: StudentFeedback[];
+  nextStep: string;
+  examFocus: string;
+  homePractice: string;
+  extra: string;
   photos: Photo[];
 }
 
@@ -98,18 +114,30 @@ export interface DailyContent {
 
 export function emptyLesson(studentIds: string[]): LessonContent {
   return {
-    lessonType: "",
-    unit: "",
-    focus: "",
-    materials: "",
-    method: "",
+    units: [],
     students: studentIds.map(emptyFeedback),
+    nextStep: "",
+    examFocus: "",
+    homePractice: "",
+    extra: "",
     photos: [],
   };
 }
 
 export function emptyFeedback(id: string): StudentFeedback {
-  return { id, absorption: 70, score: "", performance: "", errors: [], errorNote: "", nextFocus: "" };
+  return { id, mastery: null, total: 0, solo: 0, hinted: 0, shown: 0, stuck: "" };
+}
+
+/** 練習卷文字：「8／8（獨立 4、提示後 3、示範後 1）」；沒有練習卷回空字串 */
+export function sheetText(f: StudentFeedback): string {
+  if (!f.total) return "";
+  const right = f.solo + f.hinted + f.shown;
+  const parts = [
+    f.solo && `獨立 ${f.solo}`,
+    f.hinted && `提示後 ${f.hinted}`,
+    f.shown && `示範後 ${f.shown}`,
+  ].filter(Boolean);
+  return `${right}／${f.total}${parts.length ? `（${parts.join("、")}）` : ""}`;
 }
 
 export function emptyDaily(): DailyContent {
@@ -166,7 +194,6 @@ export function checkLesson(x: {
   date: string;
   start: string;
   end: string;
-  mode: string;
   studentIds: string[];
   content: LessonContent;
   studentName: (id: string) => string;
@@ -174,15 +201,12 @@ export function checkLesson(x: {
   if (!x.subject) return "請選科目";
   if (!x.date) return "請選上課日期";
   if (!spanMinutes(x.start, x.end)) return "請填上課時間（結束要晚於開始）";
-  if (!x.mode) return "請選上課型式";
   if (x.studentIds.length === 0) return "請勾選上課學生";
-  if (!x.content.lessonType) return "請選課程類型";
-  if (!x.content.unit.trim()) return "請填單元";
-  if (!x.content.focus.trim()) return "請填教學重點";
+  if (x.content.units.length === 0) return "請選或填今天上的單元";
   for (const f of x.content.students) {
     const n = x.studentName(f.id);
-    if (!f.performance.trim()) return `請填${n}的表現說明`;
-    if (!f.nextFocus.trim()) return `請填${n}的下次加強重點`;
+    if (!f.mastery) return `請點${n}的掌握程度`;
+    if (f.solo + f.hinted + f.shown > f.total) return `${n}的練習卷：答對的題數加起來比總題數多`;
   }
   return null;
 }
@@ -213,34 +237,45 @@ export function lessonNoteText(
   studentName: (id: string) => string,
 ): string {
   const lines = [
-    `【${subject}｜${c.lessonType}】${c.unit}`,
-    `教學重點：${c.focus}`,
-    c.materials && `教材：${c.materials}`,
-    c.method && `教學方式：${c.method}`,
+    `【${subject}】${c.units.join("、")}`,
     ...c.students.map((f) => {
-      const parts = [
-        `${studentName(f.id)}：吸收 ${f.absorption}%`,
-        f.score && `測驗 ${f.score} 分`,
-        f.performance,
-        f.errors.length || f.errorNote ? `錯誤：${[...f.errors, f.errorNote].filter(Boolean).join("、")}` : "",
-        `下次加強：${f.nextFocus}`,
-      ];
-      return parts.filter(Boolean).join("；");
+      const sheet = sheetText(f);
+      return [
+        `${studentName(f.id)}：${masteryLabel(f.mastery)}`,
+        sheet && `練習卷 ${sheet}`,
+        f.stuck && `卡住：${f.stuck}`,
+      ]
+        .filter(Boolean)
+        .join("；");
     }),
+    c.nextStep && `下次接著做：${c.nextStep}`,
+    c.examFocus && `考前要加強：${c.examFocus}`,
+    c.homePractice && `請家裡幫忙練：${c.homePractice}`,
+    c.extra && `補充：${c.extra}`,
   ];
   return lines.filter(Boolean).join("\n");
 }
+
+const count = (v: unknown) => (typeof v === "number" && v > 0 ? Math.floor(v) : 0);
 
 /** 讀回 jsonb 時補齊欄位（舊資料或手動改過的資料也不會壞） */
 export function asLesson(raw: unknown): LessonContent {
   const r = (raw ?? {}) as Partial<LessonContent>;
   return {
-    lessonType: r.lessonType ?? "",
-    unit: r.unit ?? "",
-    focus: r.focus ?? "",
-    materials: r.materials ?? "",
-    method: r.method ?? "",
-    students: (r.students ?? []).map((f) => ({ ...emptyFeedback(f.id), ...f })),
+    units: Array.isArray(r.units) ? r.units.filter((u) => typeof u === "string" && u.trim()) : [],
+    students: (r.students ?? []).map((f) => ({
+      id: f.id,
+      mastery: typeof f.mastery === "number" && f.mastery >= 1 && f.mastery <= 4 ? f.mastery : null,
+      total: count(f.total),
+      solo: count(f.solo),
+      hinted: count(f.hinted),
+      shown: count(f.shown),
+      stuck: typeof f.stuck === "string" ? f.stuck : "",
+    })),
+    nextStep: r.nextStep ?? "",
+    examFocus: r.examFocus ?? "",
+    homePractice: r.homePractice ?? "",
+    extra: r.extra ?? "",
     photos: r.photos ?? [],
   };
 }
