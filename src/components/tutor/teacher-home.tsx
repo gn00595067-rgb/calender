@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, PenLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ListSkeleton } from "@/components/app/states";
-import { TeachView } from "@/components/teach/teach-view";
+import { TeachView, type Lesson } from "@/components/teach/teach-view";
 import { LessonForm } from "./lesson-form";
 import { DailyForm } from "./daily-form";
 import { ReportCard } from "./report-card";
@@ -45,6 +45,8 @@ export function TeacherHome({ userId }: { userId: string }) {
   const profile = profileQ.data ?? null;
   const [tab, setTab] = useState<Tab>("fill");
   const [editing, setEditing] = useState<TutorReport | null>(null);
+  // 從「我的課」按「填上課紀錄」帶過來的課
+  const [fromLesson, setFromLesson] = useState<Lesson | null>(null);
   const today = taipeiTodayStr();
 
   // 我的紀錄：最近 4 個月
@@ -84,6 +86,7 @@ export function TeacherHome({ userId }: { userId: string }) {
 
   const done = () => {
     setEditing(null);
+    setFromLesson(null);
     setTab("mine");
   };
 
@@ -139,7 +142,14 @@ export function TeacherHome({ userId }: { userId: string }) {
                 今天行事曆上有 {unfilled.length} 堂課還沒填紀錄，選好日期後點「帶入行事曆的課」即可。
               </div>
             )}
-            <LessonForm key={editing?.id ?? "new"} profile={profile} userId={userId} report={editing} onDone={done} />
+            <LessonForm
+              key={editing?.id ?? fromLesson?.event_id ?? "new"}
+              profile={profile}
+              userId={userId}
+              report={editing}
+              lesson={fromLesson}
+              onDone={done}
+            />
           </>
         ))}
 
@@ -201,7 +211,21 @@ export function TeacherHome({ userId }: { userId: string }) {
           </div>
         ))}
 
-      {tab === "lessons" && <TeachView userId={userId} />}
+      {tab === "lessons" && (
+        <TeachView
+          userId={userId}
+          onFill={
+            isHome
+              ? undefined
+              : (l) => {
+                  setEditing(null);
+                  setFromLesson(l);
+                  setTab("fill");
+                  window.scrollTo({ top: 0 });
+                }
+          }
+        />
+      )}
     </div>
   );
 }

@@ -140,7 +140,7 @@ export function masteryByUnit(reports: TutorReport[]): Map<string, MasteryRow[]>
           solo: f.solo,
           right: f.solo + f.hinted + f.shown,
           stuck: f.stuck,
-          examFocus: c.examFocus,
+          examFocus: f.examFocus,
         });
         rows.set(key, row);
       }

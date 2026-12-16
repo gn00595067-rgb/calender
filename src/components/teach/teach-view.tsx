@@ -13,7 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { D } from "@/lib/date";
 import { cn } from "@/lib/utils";
 
-interface Lesson {
+export interface Lesson {
   event_id: string;
   title: string;
   starts_at: string;
@@ -38,8 +38,9 @@ const DAY = 86400000;
 /**
  * 老師的課：過去 31 天到未來 7 天。上完還沒寫的排最上面。
  * 只透過 teacher_lessons() 讀課（沒有費用），回饋只讀得到自己寫的。
+ * onFill：專科老師（家教填報）不寫自由文字，改成按鈕帶到上課紀錄表單（12/16 數學老師）。
  */
-export function TeachView({ userId }: { userId: string }) {
+export function TeachView({ userId, onFill }: { userId: string; onFill?: (lesson: Lesson) => void }) {
   const qc = useQueryClient();
   const lessonsQ = useQuery({
     queryKey: ["teach", "lessons"],
@@ -115,6 +116,7 @@ export function TeachView({ userId }: { userId: string }) {
         notesOf={notesOf}
         userId={userId}
         onChanged={refresh}
+        onFill={onFill}
       />
       <Section
         title="即將上課"
@@ -124,6 +126,7 @@ export function TeachView({ userId }: { userId: string }) {
         notesOf={notesOf}
         userId={userId}
         onChanged={refresh}
+        onFill={onFill}
       />
       <Section
         title="已有回饋"
@@ -133,6 +136,7 @@ export function TeachView({ userId }: { userId: string }) {
         notesOf={notesOf}
         userId={userId}
         onChanged={refresh}
+        onFill={onFill}
       />
     </div>
   );
@@ -146,6 +150,7 @@ function Section({
   notesOf,
   userId,
   onChanged,
+  onFill,
 }: {
   title: string;
   empty: string;
@@ -154,6 +159,7 @@ function Section({
   notesOf: (id: string) => MyNote[];
   userId: string;
   onChanged: () => void;
+  onFill?: (lesson: Lesson) => void;
 }) {
   return (
     <section>
@@ -170,6 +176,7 @@ function Section({
               notes={notesOf(l.event_id)}
               userId={userId}
               onChanged={onChanged}
+              onFill={onFill}
             />
           ))}
         </ul>
@@ -184,12 +191,14 @@ function LessonCard({
   notes,
   userId,
   onChanged,
+  onFill,
 }: {
   lesson: Lesson;
   tone: "todo" | "upcoming" | "done";
   notes: MyNote[];
   userId: string;
   onChanged: () => void;
+  onFill?: (lesson: Lesson) => void;
 }) {
   const [content, setContent] = useState("");
   const [progress, setProgress] = useState("");
@@ -287,8 +296,19 @@ function LessonCard({
         </div>
       )}
 
-      {/* 還沒上的課也可以先寫（例如課前就排好進度），但主要是課後填 */}
-      {tone !== "upcoming" || notes.length > 0 ? (
+      {/* 專科老師：帶到上課紀錄表單（點選＋題數）；寫過的到「我的紀錄」修改 */}
+      {onFill ? (
+        notes.length === 0 ? (
+          tone !== "upcoming" && (
+            <Button type="button" className="mt-2 h-11 w-full" onClick={() => onFill(l)}>
+              填上課紀錄
+            </Button>
+          )
+        ) : (
+          <p className="mt-2 text-xs text-muted-foreground">要修改請到「我的紀錄」</p>
+        )
+      ) : /* 還沒上的課也可以先寫（例如課前就排好進度），但主要是課後填 */
+      tone !== "upcoming" || notes.length > 0 ? (
         <div className="mt-2 space-y-2">
           <Textarea
             value={progress}

@@ -63,7 +63,7 @@ export function reportsCsv(reports: TutorReport[], studentName: (id: string) => 
           ...sheet,
           f?.stuck ?? "",
           c.nextStep,
-          c.examFocus,
+          f?.examFocus ?? "",
           c.homePractice,
           c.extra,
           "",

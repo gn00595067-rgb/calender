@@ -29,6 +29,7 @@ import {
   type TutorReport,
 } from "@/lib/client/tutor";
 import { taipeiTodayStr, utcToTaipeiWall } from "@/lib/date";
+import type { Lesson } from "@/components/teach/teach-view";
 import { cn } from "@/lib/utils";
 
 /**
@@ -40,11 +41,14 @@ export function LessonForm({
   profile,
   userId,
   report,
+  lesson,
   onDone,
 }: {
   profile: TutorProfile;
   userId: string;
   report?: TutorReport | null;
+  /** 從「我的課」按「填上課紀錄」帶進來的那堂課（新紀錄才用） */
+  lesson?: Lesson | null;
   onDone: () => void;
 }) {
   const qc = useQueryClient();
@@ -52,14 +56,21 @@ export function LessonForm({
   const allStudentIds = profile.students.map((s) => s.id);
   const nameOf = (id: string) => profile.students.find((s) => s.id === id)?.name ?? "學生";
 
-  const [date, setDate] = useState(report?.report_date ?? taipeiTodayStr());
+  const pre = !report && lesson ? lesson : null;
+  const preIds = pre ? profile.students.filter((s) => pre.subject_names.includes(s.name)).map((s) => s.id) : [];
+  const [date, setDate] = useState(
+    report?.report_date ?? (pre ? utcToTaipeiWall(pre.starts_at).slice(0, 10) : taipeiTodayStr()),
+  );
   const [subject, setSubject] = useState(report?.subject ?? (subjects.length === 1 ? subjects[0] : ""));
-  const [start, setStart] = useState(report?.start_time?.slice(0, 5) ?? "");
-  const [end, setEnd] = useState(report?.end_time?.slice(0, 5) ?? "");
-  const [studentIds, setStudentIds] = useState<string[]>(report?.student_ids ?? allStudentIds);
-  const [eventId, setEventId] = useState<string | null>(report?.event_id ?? null);
+  const [start, setStart] = useState(
+    report?.start_time?.slice(0, 5) ?? (pre ? utcToTaipeiWall(pre.starts_at).slice(11, 16) : ""),
+  );
+  const [end, setEnd] = useState(report?.end_time?.slice(0, 5) ?? (pre ? utcToTaipeiWall(pre.ends_at).slice(11, 16) : ""));
+  const initIds = report?.student_ids ?? (preIds.length ? preIds : allStudentIds);
+  const [studentIds, setStudentIds] = useState<string[]>(initIds);
+  const [eventId, setEventId] = useState<string | null>(report?.event_id ?? pre?.event_id ?? null);
   const [content, setContent] = useState<LessonContent>(() =>
-    report ? asLesson(report.content) : emptyLesson(allStudentIds),
+    report ? asLesson(report.content) : emptyLesson(initIds),
   );
   const [newUnit, setNewUnit] = useState("");
   const [saving, setSaving] = useState(false);
@@ -309,6 +320,9 @@ export function LessonForm({
                 </div>
               )}
             </Field>
+            <Field label="考前要加強">
+              <Text value={f.examFocus} onChange={(examFocus) => setFeedback(f.id, { examFocus })} placeholder="例：題目沒給的條件要自己換算" />
+            </Field>
           </div>
         );
       })}
@@ -316,9 +330,6 @@ export function LessonForm({
       <div className="space-y-4 rounded-xl border bg-card p-3">
         <Field label="下次接著做">
           <Text value={content.nextStep} onChange={(nextStep) => setContent({ ...content, nextStep })} placeholder="例：兩步驟題再練一回" />
-        </Field>
-        <Field label="考前要加強">
-          <Text value={content.examFocus} onChange={(examFocus) => setContent({ ...content, examFocus })} placeholder="例：題目沒給的條件要自己換算" />
         </Field>
       </div>
 

@@ -157,11 +157,11 @@ function LessonBody({ report, studentName }: { report: TutorReport; studentName:
           </div>
           <Row label="練習卷">{sheetText(f)}</Row>
           <Row label="卡住">{f.stuck}</Row>
+          <Row label="考前加強">{f.examFocus}</Row>
         </div>
       ))}
       <div className="space-y-1">
         <Row label="下次接著做">{c.nextStep}</Row>
-        <Row label="考前加強">{c.examFocus}</Row>
         <Row label="家裡幫忙練">{c.homePractice}</Row>
         <Row label="補充">{c.extra}</Row>
       </div>

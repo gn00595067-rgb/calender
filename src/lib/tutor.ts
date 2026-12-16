@@ -51,6 +51,8 @@ export interface StudentFeedback {
   shown: number;
   /** 卡住的地方（一句話） */
   stuck: string;
+  /** 考前要加強（每個小孩各寫，考前清單才不會把已經會的也列進去） */
+  examFocus: string;
 }
 
 /** 專科老師上課紀錄的內容 */
@@ -58,7 +60,6 @@ export interface LessonContent {
   units: string[];
   students: StudentFeedback[];
   nextStep: string;
-  examFocus: string;
   homePractice: string;
   extra: string;
   photos: Photo[];
@@ -119,7 +120,6 @@ export function emptyLesson(studentIds: string[]): LessonContent {
     units: [],
     students: studentIds.map(emptyFeedback),
     nextStep: "",
-    examFocus: "",
     homePractice: "",
     extra: "",
     photos: [],
@@ -127,7 +127,7 @@ export function emptyLesson(studentIds: string[]): LessonContent {
 }
 
 export function emptyFeedback(id: string): StudentFeedback {
-  return { id, mastery: null, total: 0, solo: 0, hinted: 0, shown: 0, stuck: "" };
+  return { id, mastery: null, total: 0, solo: 0, hinted: 0, shown: 0, stuck: "", examFocus: "" };
 }
 
 /** 練習卷文字：「8／8（獨立 4、提示後 3、示範後 1）」；沒有練習卷回空字串 */
@@ -246,12 +246,12 @@ export function lessonNoteText(
         `${studentName(f.id)}：${masteryLabel(f.mastery)}`,
         sheet && `練習卷 ${sheet}`,
         f.stuck && `卡住：${f.stuck}`,
+        f.examFocus && `考前要加強：${f.examFocus}`,
       ]
         .filter(Boolean)
         .join("；");
     }),
     c.nextStep && `下次接著做：${c.nextStep}`,
-    c.examFocus && `考前要加強：${c.examFocus}`,
     c.homePractice && `請家裡幫忙練：${c.homePractice}`,
     c.extra && `補充：${c.extra}`,
   ];
@@ -303,9 +303,9 @@ export function asLesson(raw: unknown): LessonContent {
       hinted: count(f.hinted),
       shown: count(f.shown),
       stuck: typeof f.stuck === "string" ? f.stuck : "",
+      examFocus: typeof f.examFocus === "string" ? f.examFocus : "",
     })),
     nextStep: r.nextStep ?? "",
-    examFocus: r.examFocus ?? "",
     homePractice: r.homePractice ?? "",
     extra: r.extra ?? "",
     photos: r.photos ?? [],
