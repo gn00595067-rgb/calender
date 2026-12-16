@@ -1150,6 +1150,7 @@ export interface Database {
           content?: string;
           progress_label?: string | null;
           created_at?: string;
+          photos?: string[];
         };
         Relationships: [];
       };

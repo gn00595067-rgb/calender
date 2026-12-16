@@ -5,16 +5,22 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { MessageSquare, Trash2, Scissors, Loader2, ChevronRight, Languages, Undo2, ListChecks } from "lucide-react";
+import { MessageSquare, Trash2, Scissors, Loader2, ChevronRight, Languages, Undo2, ListChecks, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { useAppData } from "@/components/app/app-data";
-import { useEventNotes, useNoteContext, type NotePartView } from "@/lib/client/notes";
-import { createNoteAction, deleteNoteAction, saveNoteItemsAction, saveNotePartsAction } from "@/lib/actions/notes";
+import { useEventNotes, useNoteContext, type NotePartView, type NoteView } from "@/lib/client/notes";
+import {
+  createNoteAction,
+  deleteNoteAction,
+  saveNoteItemsAction,
+  saveNotePartsAction,
+  updateNoteAction,
+} from "@/lib/actions/notes";
 import { useNoteItems } from "@/lib/client/note-items";
 import type { HomeworkCheck, ItemDraft } from "@/lib/note-items";
-import { imageForAi, uploadFile } from "@/lib/client/tutor";
+import { imageForAi, removeFiles, uploadFile } from "@/lib/client/tutor";
 import { PhotoField, PhotoGrid, type PhotoState } from "@/components/tutor/photos";
 import { ItemsEditor, ItemsView, toDrafts } from "./note-items-ui";
 import { teacherLabel, type NotePartDraft, type PersonLite } from "@/lib/learning";
@@ -71,6 +77,21 @@ async function requestOrganize(
 }
 
 const NO_PHOTOS: PhotoState = { kept: [], removed: [], added: [] };
+/** 一則回饋最多幾張照片（跟 createNoteAction／updateNoteAction 一致） */
+const MAX_PHOTOS = 30;
+
+/** 照片先傳到 n/<行程>/…（看得到行程的人才看得到）；回傳成功的路徑與失敗張數 */
+async function uploadNotePhotos(eventId: string, files: File[]): Promise<{ paths: string[]; failed: number }> {
+  const paths: string[] = [];
+  let failed = 0;
+  for (const f of files) {
+    const path = `n/${eventId}/${crypto.randomUUID()}.jpg`;
+    const err = await uploadFile(path, f);
+    if (err) failed++;
+    else paths.push(path);
+  }
+  return { paths, failed };
+}
 
 async function requestTranslate(
   content: string,
@@ -150,16 +171,10 @@ export function NotesSection({
   };
 
   const saveNew = (parts?: NotePartDraft[], learn?: AliasLearn[]) => {
+    if (photos.added.length > MAX_PHOTOS) return void toast.error(`照片最多 ${MAX_PHOTOS} 張`);
     startTransition(async () => {
-      // 照片先傳（路徑 n/<行程>/…，看得到行程的人才看得到）；失敗的略過並提醒
-      const paths: string[] = [];
-      let failed = 0;
-      for (const f of photos.added) {
-        const path = `n/${eventId}/${crypto.randomUUID()}.jpg`;
-        const err = await uploadFile(path, f);
-        if (err) failed++;
-        else paths.push(path);
-      }
+      // 照片先傳；失敗的略過並提醒
+      const { paths, failed } = await uploadNotePhotos(eventId, photos.added);
       if (failed) toast.warning(`${failed} 張照片沒傳上去（格式不支援或網路問題），其他照常存`);
       const res = await createNoteAction({
         eventId,
@@ -312,6 +327,8 @@ export function NotesSection({
   };
 
   const nameOf = (id: string | null) => subjects.find((s) => s.id === id)?.name ?? "（已刪除的人物）";
+  /** 正在修改的回饋 id */
+  const [editing, setEditing] = useState<string | null>(null);
 
   return (
     <div className="space-y-3">
@@ -354,18 +371,52 @@ export function NotesSection({
                     <span className="font-medium text-foreground">{n.authorName}</span>
                   )}
                   <span>{D.full(n.created_at)}</span>
-                  {mine && (
-                    <button
-                      type="button"
-                      onClick={() => remove(n.id)}
-                      className="ml-auto text-muted-foreground hover:text-destructive"
-                      aria-label="刪除回饋"
-                      disabled={pending}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
+                  {mine && editing !== n.id && (
+                    <span className="ml-auto flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReview(null);
+                          setItemsDraft(null);
+                          setEditing(n.id);
+                        }}
+                        className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+                        disabled={pending}
+                      >
+                        <Pencil className="size-3.5" />
+                        修改
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (confirm("確定刪除這則回饋？照片、學習與交接項目會一起刪掉。")) remove(n.id);
+                        }}
+                        className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-destructive"
+                        aria-label="刪除回饋"
+                        disabled={pending}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </span>
                   )}
                 </div>
+
+                {editing === n.id ? (
+                  <NoteEditor
+                    note={n}
+                    eventId={eventId}
+                    isLesson={isLesson}
+                    parts={parts}
+                    nameOf={nameOf}
+                    hasItems={(itemsByNote?.get(n.id)?.length ?? 0) > 0}
+                    onCancel={() => setEditing(null)}
+                    onSaved={async () => {
+                      setEditing(null);
+                      await refresh();
+                    }}
+                  />
+                ) : (
+                <>
 
                 {n.progress_label && <ProgressBlock text={n.progress_label} />}
                 {n.photos.length > 0 && (
@@ -448,6 +499,8 @@ export function NotesSection({
                     )}
                   </>
                 )}
+                </>
+                )}
               </li>
             );
           })}
@@ -523,7 +576,7 @@ export function NotesSection({
             {isLesson && (
               <details className="rounded-md border bg-background px-2 py-1.5" open={photos.added.length > 0}>
                 <summary className="cursor-pointer text-sm text-muted-foreground">
-                  📷 附照片（聯絡簿、作業）{photos.added.length > 0 && `：${photos.added.length} 張`}
+                  📷 附照片（聯絡簿、作業，最多 {MAX_PHOTOS} 張）{photos.added.length > 0 && `：${photos.added.length} 張`}
                 </summary>
                 <div className="mt-2 space-y-1">
                   <PhotoField state={photos} onChange={setPhotos} />
@@ -581,6 +634,116 @@ export function NotesSection({
             </div>
           </div>
         ))}
+    </div>
+  );
+}
+
+/**
+ * 修改自己寫的回饋（家庭老師 12/16）：課程進度、內容（拆過的就逐段改）、照片增刪。
+ * 不重推播；學習／交接項目另外用「修改學習／交接項目」改。
+ */
+function NoteEditor({
+  note,
+  eventId,
+  isLesson,
+  parts,
+  nameOf,
+  hasItems,
+  onCancel,
+  onSaved,
+}: {
+  note: NoteView;
+  eventId: string;
+  isLesson: boolean;
+  parts: NotePartView[];
+  nameOf: (id: string | null) => string;
+  hasItems: boolean;
+  onCancel: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const [progress, setProgress] = useState(note.progress_label ?? "");
+  const [content, setContent] = useState(note.content);
+  const [segs, setSegs] = useState(() => parts.map((p) => ({ subjectId: p.subject_contact_id, content: p.content })));
+  const [photos, setPhotos] = useState<PhotoState>(() => ({
+    kept: note.photos.map((path) => ({ path, section: "lesson" as const })),
+    removed: [],
+    added: [],
+  }));
+  const [saving, setSaving] = useState(false);
+  const split = parts.length > 0;
+  const rowsOf = (t: string) => Math.min(12, Math.max(3, t.split("\n").length + 1));
+  const photoCount = photos.kept.length - photos.removed.length + photos.added.length;
+
+  async function save() {
+    const kept = segs.map((s) => ({ ...s, content: s.content.trim() })).filter((s) => s.content);
+    // 拆過的回饋：原文跟著各段重組，搜尋、推播摘要才一致
+    const text = split
+      ? kept.map((s) => (s.subjectId ? `${nameOf(s.subjectId)}：${s.content}` : s.content)).join("\n\n")
+      : content.trim();
+    if (!text) return void toast.error("回饋內容不能是空的；要整則拿掉請按刪除");
+    if (photoCount > MAX_PHOTOS) return void toast.error(`照片最多 ${MAX_PHOTOS} 張`);
+    setSaving(true);
+    const { paths, failed } = await uploadNotePhotos(eventId, photos.added);
+    const res = await updateNoteAction({
+      noteId: note.id,
+      content: text,
+      progressLabel: progress.trim() || null,
+      parts: split ? kept : undefined,
+      photos: [...photos.kept.map((p) => p.path).filter((p) => !photos.removed.includes(p)), ...paths],
+    });
+    if (!res.ok) {
+      setSaving(false);
+      // 存不進去 → 剛傳的照片清掉，不留沒人用的檔案
+      if (paths.length) await removeFiles(paths);
+      return void toast.error(res.error);
+    }
+    if (photos.removed.length) await removeFiles(photos.removed);
+    if (failed) toast.warning(`${failed} 張照片沒傳上去（格式不支援或網路問題），其他照常存`);
+    else toast.success(hasItems ? "已修改；學習／交接項目沒有跟著改，需要的話按下面「修改學習／交接項目」" : "已修改");
+    setSaving(false);
+    await onSaved();
+  }
+
+  return (
+    <div className="mt-2 space-y-2">
+      {isLesson && (
+        <Textarea
+          value={progress}
+          onChange={(e) => setProgress(e.target.value)}
+          placeholder="課程進度（選填）"
+          rows={progress.includes("\n") ? 4 : 2}
+        />
+      )}
+      {split ? (
+        segs.map((s, i) => (
+          <div key={i} className="space-y-1 rounded-md border-l-4 border-primary/60 pl-2">
+            <span className="text-xs text-muted-foreground">{s.subjectId ? nameOf(s.subjectId) : "共同內容"}</span>
+            <Textarea
+              value={s.content}
+              onChange={(e) => setSegs((arr) => arr.map((x, j) => (j === i ? { ...x, content: e.target.value } : x)))}
+              rows={rowsOf(s.content)}
+            />
+          </div>
+        ))
+      ) : (
+        <Textarea value={content} onChange={(e) => setContent(e.target.value)} rows={rowsOf(content)} />
+      )}
+      <div className="rounded-md border bg-background px-2 py-1.5">
+        <p className="mb-1.5 text-sm text-muted-foreground">
+          📷 照片 {photoCount} 張（最多 {MAX_PHOTOS} 張；點 × 拿掉，存檔才生效）
+        </p>
+        <PhotoField state={photos} onChange={setPhotos} />
+      </div>
+      <p className="text-xs text-muted-foreground">要補充就直接接在後面寫。修改不會再通知家長一次。</p>
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" size="sm" onClick={onCancel} disabled={saving}>
+          取消
+        </Button>
+        <Button type="button" size="sm" onClick={() => void save()} disabled={saving}>
+          {saving && <Loader2 className="size-4 animate-spin" />}
+          儲存修改
+        </Button>
+      </div>
     </div>
   );
 }

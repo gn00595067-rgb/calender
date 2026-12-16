@@ -20,6 +20,10 @@ const aliasSchema = z.object({
   alias: z.string().trim().min(1).max(40),
 });
 
+/** 一則回饋最多幾張照片（家庭老師 12/16：8 張不夠，作業常一次十幾頁） */
+const MAX_NOTE_PHOTOS = 30;
+const photoPath = z.string().regex(/^n\/[0-9a-f-]{36}\/[\w.-]{1,80}$/);
+
 const noteSchema = z.object({
   eventId: z.uuid(),
   content: z.string().trim().min(1, { error: "請輸入回饋內容" }).max(4000),
@@ -32,9 +36,19 @@ const noteSchema = z.object({
   items: z.array(itemDraftSchema).max(60).optional(),
   /** 照片（0045）：前端已上傳到 tutor-files 的 n/<行程 id>/… */
   photos: z
-    .array(z.string().regex(/^n\/[0-9a-f-]{36}\/[\w.-]{1,80}$/))
-    .max(8)
+    .array(photoPath)
+    .max(MAX_NOTE_PHOTOS, { error: `照片最多 ${MAX_NOTE_PHOTOS} 張` })
     .optional(),
+});
+
+/** 修改自己寫的回饋（家庭老師 12/16：送出後只能刪掉重寫）；不重推播 */
+const updateSchema = z.object({
+  noteId: z.uuid(),
+  content: z.string().trim().min(1, { error: "請輸入回饋內容" }).max(4000),
+  progressLabel: z.string().trim().max(1000, { error: "課程進度最多 1000 字" }).optional().nullable(),
+  /** 已依小孩拆開的回饋：改完的各段（未提供＝沒拆過，不動） */
+  parts: z.array(partSchema).max(10).optional(),
+  photos: z.array(photoPath).max(MAX_NOTE_PHOTOS, { error: `照片最多 ${MAX_NOTE_PHOTOS} 張` }),
 });
 
 const itemsSchema = z.object({
@@ -176,6 +190,39 @@ export async function createNoteAction(
     await notifyOwnerOfNote(note.id);
     revalidatePath("/", "layout");
     return { ok: true, data: { partsWarning } };
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : "操作失敗");
+  }
+}
+
+export async function updateNoteAction(input: unknown): Promise<ActionResult> {
+  const parsed = updateSchema.safeParse(input);
+  if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "輸入有誤");
+  try {
+    const { supabase, user } = await getAuthed();
+    const { data: note } = await supabase
+      .from("event_notes")
+      .select("event_id, author_id")
+      .eq("id", parsed.data.noteId)
+      .maybeSingle();
+    if (!note) return fail("找不到這則回饋");
+    if (note.author_id !== user.id) return fail("只能修改自己寫的回饋");
+    const { error } = await supabase
+      .from("event_notes")
+      .update({
+        content: parsed.data.content,
+        progress_label: parsed.data.progressLabel ?? null,
+        // 只認這個行程資料夾的照片
+        photos: parsed.data.photos.filter((p) => p.startsWith(`n/${note.event_id}/`)),
+      })
+      .eq("id", parsed.data.noteId);
+    if (error) return fail(error.message);
+    if (parsed.data.parts) {
+      const err = await writeParts(supabase, parsed.data.noteId, parsed.data.parts);
+      if (err) return fail(err);
+    }
+    revalidatePath("/", "layout");
+    return { ok: true, data: undefined };
   } catch (e) {
     return fail(e instanceof Error ? e.message : "操作失敗");
   }
