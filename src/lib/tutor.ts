@@ -1,3 +1,5 @@
+import type { ItemDraft } from "@/lib/note-items";
+
 /**
  * 家教老師填報：選項、內容格式、時數計算、檢查與摘要（老師端、家長端共用）。
  * spec：docs/specs/家教老師填報.md
@@ -254,6 +256,36 @@ export function lessonNoteText(
     c.extra && `補充：${c.extra}`,
   ];
   return lines.filter(Boolean).join("\n");
+}
+
+/**
+ * 上課紀錄 → 學習項目＋交接（0044）：每個小孩一筆「學習」（本週整理看得到），
+ * 「請家裡幫忙練」變成一筆「請關心」交接，家長勾知道了。
+ */
+export function lessonItems(subject: string, c: LessonContent): ItemDraft[] {
+  const units = c.units.join("、");
+  const items: ItemDraft[] = c.students
+    .filter((f) => f.mastery)
+    .map((f) => {
+      const sheet = sheetText(f);
+      return {
+        kind: "learn" as const,
+        studentId: f.id,
+        subject,
+        content: [units, masteryLabel(f.mastery), sheet && `練習卷 ${sheet}`].filter(Boolean).join("・").slice(0, 500),
+        weekendCheck: false,
+      };
+    });
+  const home = c.homePractice.trim();
+  if (home)
+    items.push({
+      kind: "care",
+      studentId: c.students.length === 1 ? c.students[0].id : null,
+      subject,
+      content: `請家裡幫忙練：${home}`.slice(0, 500),
+      weekendCheck: false,
+    });
+  return items;
 }
 
 const count = (v: unknown) => (typeof v === "number" && v > 0 ? Math.floor(v) : 0);

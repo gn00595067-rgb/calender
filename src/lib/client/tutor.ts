@@ -3,8 +3,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase/client";
 import { notifyNoteAction } from "@/lib/actions/note-notify";
+import { saveNoteItemsAction } from "@/lib/actions/notes";
 import type { Tables } from "@/types/database";
-import { lessonNoteText, type LessonContent, type Photo } from "@/lib/tutor";
+import { lessonItems, lessonNoteText, type LessonContent, type Photo } from "@/lib/tutor";
 
 /**
  * 家教填報的資料存取（老師端、家長端共用；權限由 RLS 把關）。
@@ -231,6 +232,7 @@ async function saveReportCore(
 
   // 行事曆回饋摘要
   const NOTE_WARN = "紀錄已存，但沒能同步到行事曆那堂課的回饋";
+  const ITEMS_WARN = "紀錄已存，但「請家裡幫忙練」沒能轉成給家長的提醒";
   const wantNote = x.kind === "lesson" && !!x.eventId && !!x.subject;
   const noteBody = wantNote
     ? {
@@ -239,10 +241,14 @@ async function saveReportCore(
       }
     : null;
 
-  // 同一堂課、已有摘要 → 原地更新
+  const items = wantNote ? lessonItems(x.subject!, x.content as unknown as LessonContent) : [];
+
+  // 同一堂課、已有摘要 → 原地更新（學習項目、交接一起重寫，不再推播）
   if (wantNote && x.prevEventNoteId && x.prevEventId === x.eventId) {
     const { error } = await supabase.from("event_notes").update(noteBody!).eq("id", x.prevEventNoteId);
-    return { id, warning: error ? NOTE_WARN : undefined };
+    if (error) return { id, warning: NOTE_WARN };
+    const res = await saveNoteItemsAction({ noteId: x.prevEventNoteId, items, notify: false });
+    return { id, warning: res.ok ? undefined : ITEMS_WARN };
   }
   // 換課或取消連結 → 先刪舊摘要；刪不掉就不寫新的，避免同一堂課兩則
   if (x.prevEventNoteId) {
@@ -257,14 +263,16 @@ async function saveReportCore(
     .select("id")
     .single();
   if (noteErr) return { id, warning: NOTE_WARN };
-  void notifyNoteAction(note.id); // 推播給家長（失敗不影響）
+  // 先寫學習項目、交接，推播才帶得到「請關心 1」；有交接時由 saveNoteItemsAction 推，沒有才另外推，只推一次
+  const itemsRes = items.length ? await saveNoteItemsAction({ noteId: note.id, items }) : null;
+  if (!items.some((i) => i.kind !== "learn")) void notifyNoteAction(note.id); // 推播給家長（失敗不影響）
   const { error: linkErr } = await supabase.from("tutor_reports").update({ event_note_id: note.id }).eq("id", id!);
   if (linkErr) {
     // 連不上就把剛寫的摘要刪掉，下次修改才不會多一則
     await supabase.from("event_notes").delete().eq("id", note.id);
     return { id, warning: NOTE_WARN };
   }
-  return { id };
+  return { id, warning: itemsRes && !itemsRes.ok ? ITEMS_WARN : undefined };
 }
 
 /** 刪紀錄；照片先刪（紀錄還在權限才過），行事曆回饋摘要由資料庫觸發器一併刪除 */

@@ -40,6 +40,8 @@ const noteSchema = z.object({
 const itemsSchema = z.object({
   noteId: z.uuid(),
   items: z.array(itemDraftSchema).max(60),
+  /** false＝不推播（家教填報修改紀錄時重寫項目，不要再推一次） */
+  notify: z.boolean().optional(),
 });
 
 const partsSchema = z.object({
@@ -220,7 +222,8 @@ export async function saveNoteItemsAction(input: unknown): Promise<ActionResult>
     const err = await writeItems(supabase, parsed.data.noteId, parsed.data.items);
     if (err) return fail(err);
     // 補整理出交接清單 → 一樣推「今日交接」給家長
-    if (parsed.data.items.some((i) => isHandoff(i.kind))) await notifyOwnerOfNote(parsed.data.noteId);
+    if (parsed.data.notify !== false && parsed.data.items.some((i) => isHandoff(i.kind)))
+      await notifyOwnerOfNote(parsed.data.noteId);
     revalidatePath("/", "layout");
     return { ok: true, data: undefined };
   } catch (e) {

@@ -2,7 +2,7 @@
  * 家長端報表：時數統計、各科進度、吸收程度趨勢、待辦提醒（純計算）。
  * spec：docs/specs/家教老師填報.md §六
  */
-import { asDaily, asLesson, projectProgressText } from "@/lib/tutor";
+import { asDaily, asLesson, masteryLabel, projectProgressText } from "@/lib/tutor";
 import type { TutorReport } from "@/lib/client/tutor";
 
 export interface HoursRow {
@@ -105,6 +105,7 @@ export interface MasteryPoint {
   solo: number;
   right: number;
   stuck: string;
+  examFocus: string;
 }
 
 export interface MasteryRow {
@@ -139,6 +140,7 @@ export function masteryByUnit(reports: TutorReport[]): Map<string, MasteryRow[]>
           solo: f.solo,
           right: f.solo + f.hinted + f.shown,
           stuck: f.stuck,
+          examFocus: c.examFocus,
         });
         rows.set(key, row);
       }
@@ -149,6 +151,60 @@ export function masteryByUnit(reports: TutorReport[]): Map<string, MasteryRow[]>
   return new Map(
     [...out.entries()].map(([sid, rows]) => [sid, [...rows.values()].sort((a, b) => last(b).localeCompare(last(a)))]),
   );
+}
+
+export interface ExamPrepRow {
+  subject: string;
+  unit: string;
+  /** 最近一次的掌握程度 */
+  mastery: number;
+  /** 練習卷獨立答對（最近一次有練習卷的） */
+  solo: number | null;
+  total: number | null;
+  stuck: string[];
+  examFocus: string[];
+}
+
+/**
+ * 考前加強清單：某天以後上過的單元裡，最近一次掌握程度 1–2、或有卡住的地方、或老師寫了考前要加強的。
+ * 學生 id → 依掌握程度由低到高。
+ */
+export function examPrep(reports: TutorReport[], from: string): Map<string, ExamPrepRow[]> {
+  const out = new Map<string, ExamPrepRow[]>();
+  const uniq = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
+  for (const [sid, rows] of masteryByUnit(reports.filter((r) => r.report_date >= from))) {
+    const list: ExamPrepRow[] = [];
+    for (const row of rows) {
+      const last = row.points[row.points.length - 1];
+      const sheet = [...row.points].reverse().find((p) => p.total > 0);
+      const item: ExamPrepRow = {
+        subject: row.subject,
+        unit: row.unit,
+        mastery: last.mastery,
+        solo: sheet?.solo ?? null,
+        total: sheet?.total ?? null,
+        stuck: uniq(row.points.map((p) => p.stuck)),
+        examFocus: uniq(row.points.map((p) => p.examFocus)),
+      };
+      if (item.mastery <= 2 || item.stuck.length || item.examFocus.length) list.push(item);
+    }
+    if (list.length) out.set(sid, list.sort((a, b) => a.mastery - b.mastery));
+  }
+  return out;
+}
+
+/** 考前加強清單 → 純文字（貼 LINE 給老師） */
+export function examPrepText(prep: Map<string, ExamPrepRow[]>, studentName: (id: string) => string, from: string): string {
+  const lines = [`考前加強清單（${from.slice(5).replace("-", "/")} 以後上過的單元）`];
+  for (const [sid, rows] of prep) {
+    lines.push("", `【${studentName(sid)}】`);
+    for (const r of rows) {
+      lines.push(`・${r.subject} ${r.unit}：${masteryLabel(r.mastery)}${r.total ? `，獨立答對 ${r.solo}／${r.total}` : ""}`);
+      for (const s of r.stuck) lines.push(`  卡住：${s}`);
+      for (const s of r.examFocus) lines.push(`  考前加強：${s}`);
+    }
+  }
+  return lines.join("\n");
 }
 
 export interface TodoItem {

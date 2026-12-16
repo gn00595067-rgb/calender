@@ -26,8 +26,18 @@ import {
   useUnits,
   type TutorReport,
 } from "@/lib/client/tutor";
-import { absorptionTrends, hoursByTeacher, latestProgress, masteryByUnit, todos, type TrendPoint } from "@/lib/tutor-stats";
-import { hoursText, SUBJECTS, WORK_CATEGORIES } from "@/lib/tutor";
+import {
+  absorptionTrends,
+  examPrep,
+  examPrepText,
+  hoursByTeacher,
+  latestProgress,
+  masteryByUnit,
+  todos,
+  type ExamPrepRow,
+  type TrendPoint,
+} from "@/lib/tutor-stats";
+import { addDays, hoursText, masteryLabel, SUBJECTS, WORK_CATEGORIES } from "@/lib/tutor";
 import { taipeiTodayStr, twd } from "@/lib/date";
 import { cn } from "@/lib/utils";
 
@@ -433,6 +443,8 @@ function ReportTab({
         </p>
       </section>
 
+      <ExamPrepSection all={all} today={today} students={students} />
+
       {/* 吸收程度趨勢（家庭老師每日回報） */}
       <section className="rounded-xl border bg-card p-3">
         <h2 className="mb-2 font-semibold">吸收程度趨勢（近半年）</h2>
@@ -571,5 +583,129 @@ function UnitsEditor({ ownerId }: { ownerId: string }) {
         );
       })}
     </div>
+  );
+}
+
+const esc = (t: string) =>
+  t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** 開一個只有清單的視窗列印（手機也能存成 PDF） */
+function printExamPrep(prep: Map<string, ExamPrepRow[]>, nameOf: (id: string) => string, from: string) {
+  const w = window.open("", "_blank");
+  if (!w) return void toast.error("瀏覽器擋住了新視窗，請允許彈出視窗後再試");
+  const blocks = [...prep]
+    .map(([sid, rows]) => {
+      const trs = rows
+        .map(
+          (r) =>
+            `<tr><td>${esc(`${r.subject} ${r.unit}`)}</td><td>${r.mastery} ${esc(masteryLabel(r.mastery))}</td>` +
+            `<td>${r.total ? `${r.solo}／${r.total}` : ""}</td><td>${r.stuck.map(esc).join("<br>")}</td>` +
+            `<td>${r.examFocus.map(esc).join("<br>")}</td></tr>`,
+        )
+        .join("");
+      return `<h2>${esc(nameOf(sid))}</h2><table><thead><tr><th>單元</th><th>掌握程度</th><th>獨立答對</th><th>卡住的地方</th><th>考前要加強</th></tr></thead><tbody>${trs}</tbody></table>`;
+    })
+    .join("");
+  w.document.write(
+    `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>考前加強清單</title>` +
+      `<style>body{font-family:system-ui,"Noto Sans TC",sans-serif;margin:24px;color:#111}h1{font-size:20px}h2{font-size:17px;margin-top:20px}` +
+      `table{border-collapse:collapse;width:100%;font-size:14px}th,td{border:1px solid #999;padding:6px;text-align:left;vertical-align:top}th{background:#eee}</style></head>` +
+      `<body><h1>考前加強清單（${esc(from.slice(5).replace("-", "/"))} 以後上過的單元）</h1>${blocks}</body></html>`,
+  );
+  w.document.close();
+  w.focus();
+  w.print();
+}
+
+/**
+ * 考前加強清單：選「從哪天起」，列出掌握程度 1–2、有卡住、或老師寫了考前加強的單元；可列印、複製貼 LINE。
+ * spec：docs/specs/老師回饋-結構化評分.md §3
+ */
+function ExamPrepSection({
+  all,
+  today,
+  students,
+}: {
+  all: TutorReport[];
+  today: string;
+  students: { id: string; name: string }[];
+}) {
+  const [from, setFrom] = useState(addDays(today, -60));
+  const prep = useMemo(() => examPrep(all, from), [all, from]);
+  const nameOf = (id: string) => students.find((s) => s.id === id)?.name ?? "學生";
+  const ordered = students.filter((s) => prep.has(s.id));
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(examPrepText(prep, nameOf, from));
+      toast.success("已複製，可以貼到 LINE");
+    } catch {
+      toast.error("複製失敗，請改用列印");
+    }
+  }
+
+  return (
+    <section className="rounded-xl border bg-card p-3">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h2 className="font-semibold">考前加強清單</h2>
+        <label className="ml-auto flex items-center gap-1.5 text-sm text-muted-foreground">
+          從
+          <input
+            type="date"
+            value={from}
+            max={today}
+            onChange={(e) => e.target.value && setFrom(e.target.value)}
+            className="h-9 rounded-md border bg-background px-2 text-sm text-foreground"
+          />
+          起
+        </label>
+      </div>
+      {ordered.length === 0 ? (
+        <p className="text-sm text-muted-foreground">這段期間沒有需要加強的單元（掌握程度都在 3 以上、也沒寫卡住的地方）</p>
+      ) : (
+        <>
+          <div className="space-y-3">
+            {ordered.map((s) => (
+              <div key={s.id}>
+                <div className="mb-1 font-semibold">{s.name}</div>
+                <ul className="space-y-1.5">
+                  {prep.get(s.id)!.map((r) => (
+                    <li key={`${r.subject}|${r.unit}`} className="rounded-lg bg-muted/40 p-2 text-sm">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">
+                          {r.subject} {r.unit}
+                        </span>
+                        <MasteryBadge level={r.mastery} />
+                        {r.total ? (
+                          <span className="text-xs text-muted-foreground">
+                            獨立答對 {r.solo}／{r.total}
+                          </span>
+                        ) : null}
+                      </div>
+                      {r.stuck.map((t) => (
+                        <div key={`s${t}`} className="text-muted-foreground">
+                          卡住：{t}
+                        </div>
+                      ))}
+                      {r.examFocus.map((t) => (
+                        <div key={`e${t}`}>考前加強：{t}</div>
+                      ))}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex gap-2">
+            <Button variant="outline" className="h-10 flex-1" onClick={() => void copy()}>
+              複製文字（貼 LINE）
+            </Button>
+            <Button variant="outline" className="h-10 flex-1" onClick={() => printExamPrep(prep, nameOf, from)}>
+              列印
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
