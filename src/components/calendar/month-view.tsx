@@ -21,7 +21,6 @@ import { Button } from "@/components/ui/button";
 import {
   Sheet,
   SheetContent,
-  SheetFooter,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
@@ -636,7 +635,8 @@ export function MonthView({
       >
         <SheetContent
           side="bottom"
-          className="max-h-[80vh] gap-0 rounded-t-2xl"
+          // dvh：扣掉瀏覽器網址列、工具列後的高度；底部留安全區，按鈕不會被蓋住
+          className="max-h-[80dvh] gap-0 rounded-t-2xl pb-[env(safe-area-inset-bottom)]"
         >
           <SheetHeader className="border-b">
             <SheetTitle>{peekDay ? dayTitle(peekDay) : ""}</SheetTitle>
@@ -660,10 +660,39 @@ export function MonthView({
             })()}
           </SheetHeader>
 
+          {/* 按鈕放上面：Samsung 等手機瀏覽器底部工具列會蓋住面板最下方（老闆 12/17 按不到「在這天新增」） */}
+          <div className="flex gap-2 border-b px-4 py-2">
+            {canCreate && (
+              <Button
+                className="flex-1 touch:h-12"
+                onClick={() => {
+                  const ds = peekDay;
+                  setPeekDay(null);
+                  if (ds) onCreateAt(ds);
+                }}
+              >
+                <Plus className="size-4" />
+                在這天新增
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              className="flex-1 touch:h-12"
+              onClick={() => {
+                const ds = peekDay;
+                setPeekDay(null);
+                if (ds) onOpenDay(ds);
+              }}
+            >
+              <CalendarRange className="size-4" />
+              以日視圖開啟
+            </Button>
+          </div>
+
           <div className="flex-1 space-y-1 overflow-y-auto p-4">
             {peekEvents.length === 0 ? (
               <p className="py-8 text-center text-sm text-muted-foreground">
-                這天還沒有安排，點下方按鈕新增。
+                這天還沒有安排，點上方「在這天新增」。
               </p>
             ) : (
               focusOn
@@ -784,33 +813,6 @@ export function MonthView({
             )}
           </div>
 
-          <SheetFooter className="flex-row gap-2 border-t">
-            {canCreate && (
-              <Button
-                className="flex-1 touch:h-12"
-                onClick={() => {
-                  const ds = peekDay;
-                  setPeekDay(null);
-                  if (ds) onCreateAt(ds);
-                }}
-              >
-                <Plus className="size-4" />
-                在這天新增
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              className="flex-1 touch:h-12"
-              onClick={() => {
-                const ds = peekDay;
-                setPeekDay(null);
-                if (ds) onOpenDay(ds);
-              }}
-            >
-              <CalendarRange className="size-4" />
-              以日視圖開啟
-            </Button>
-          </SheetFooter>
         </SheetContent>
       </Sheet>
     </>
