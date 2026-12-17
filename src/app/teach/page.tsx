@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { signOutAction } from "@/app/login/actions";
 import { TeacherHome } from "@/components/tutor/teacher-home";
 import { TeacherPasswordButton } from "@/components/tutor/teacher-password-button";
+import { TeachTasks } from "@/components/tasks/teach-tasks";
 
 /**
  * 老師頁：老師帳號登入後只會看到這一頁（填報、我的紀錄、時數、自己的課＋寫回饋）。
@@ -37,6 +38,7 @@ export default async function TeachPage() {
           </form>
         </div>
       </header>
+      <TeachTasks userId={user.id} />
       <TeacherHome userId={user.id} />
     </div>
   );

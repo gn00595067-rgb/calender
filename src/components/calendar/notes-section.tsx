@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { useAppData } from "@/components/app/app-data";
+import { MyTasks } from "@/components/tasks/my-tasks";
 import { useEventNotes, useNoteContext, type NotePartView, type NoteView } from "@/lib/client/notes";
 import {
   createNoteAction,
@@ -506,6 +507,9 @@ export function NotesSection({
           })}
         </ul>
       )}
+
+      {/* 交辦事項（0047）：被交辦的人寫回饋前，先看到今天要回報、還沒排的交辦 */}
+      {canAdd && isLesson && <MyTasks userId={me.id} mode="today" />}
 
       {canAdd &&
         (review?.target === "new" ? (

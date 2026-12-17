@@ -26,6 +26,8 @@ import {
   School,
   LayoutGrid,
   Clock,
+  ListChecks,
+  ClipboardList,
   type LucideIcon,
 } from "lucide-react";
 
@@ -61,6 +63,10 @@ export const WEEKLY_FREE_NAV: NavItem = { href: "/weekly-free", label: "逐週�
 export const MY_WORK_NAV: NavItem = { href: "/my-work", label: "我的工作", icon: Briefcase };
 /** 用車預約的人：預約司機接送自己（0042） */
 export const BOOK_DRIVER_NAV: NavItem = { href: "/book-driver", label: "預約用車", icon: Car };
+/** 擁有者：交辦事項總表（0047） */
+export const TASKS_NAV: NavItem = { href: "/tasks", label: "交辦事項", icon: ListChecks };
+/** 員工（家庭老師、秘書）：交辦給我（0047） */
+export const MY_TASKS_NAV: NavItem = { href: "/my-tasks", label: "交辦給我", icon: ClipboardList };
 /** 擁有者：審核別人提議的行程（0030） */
 export const PROPOSALS_NAV: NavItem = { href: "/proposals", label: "待審核", icon: Inbox };
 

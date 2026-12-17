@@ -4,6 +4,7 @@ import { pushConfigured, sendPushToUser } from "@/lib/push";
 import { driverFromRow, driverLegs, legForwardText, legKey } from "@/lib/driver";
 import { parentsOfCalendar } from "@/lib/note-notify";
 import { addDaysStr, isHandoff, type ItemKind } from "@/lib/note-items";
+import { pushTaskReminders } from "@/lib/task-reminders";
 
 /**
  * 行程提醒（由排程每分鐘呼叫；Supabase pg_cron，見 docs/specs/手機推播提醒.md）。
@@ -170,7 +171,9 @@ export async function GET(req: Request) {
   const driverForward = await pushDriverForwards(sb, now);
   const handoffMorning = await pushHandoffMornings(sb, now);
   const weeklyDigest = await pushWeeklyDigests(sb, now);
-  return NextResponse.json({ sent, due: dueCount, pushed, overdue, driverForward, handoffMorning, weeklyDigest });
+  // 交辦事項（0047）：9:00、21:00、21:30 三個時段
+  const tasks = pushConfigured() ? await pushTaskReminders(sb, now, taipeiNow(now)) : 0;
+  return NextResponse.json({ sent, due: dueCount, pushed, overdue, driverForward, handoffMorning, weeklyDigest, tasks });
 }
 
 /**

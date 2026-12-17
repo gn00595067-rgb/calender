@@ -13,12 +13,15 @@ import {
   BOOK_DRIVER_NAV,
   MY_WORK_NAV,
   WEEKLY_FREE_NAV,
+  TASKS_NAV,
+  MY_TASKS_NAV,
   TUTOR_MAIN_HREFS,
   TUTOR_SETTINGS_HREFS,
 } from "./nav";
 import { useAppData } from "./app-data";
 import { useIncomingProposals } from "@/lib/client/proposals";
 import { useUnseenCount } from "@/lib/client/activity";
+import { useUnseenTaskCount } from "@/lib/client/tasks";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 
@@ -37,15 +40,20 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
     calendars.length > 0 && calendars.every((c) => !c.isOwned && c.effectiveRole === "scheduler");
   // 只有「用車預約」身分（公司財務人員）：選單只留預約用車
   const onlyBook = me.canBook && !me.canPropose && calendars.length === 0;
+  // 交辦事項（0047）：有自己分類的人可以交辦；員工帳號看「交辦給我」
+  const ownsCalendars = calendars.some((c) => c.isOwned);
+  const { data: unseenTasks = 0 } = useUnseenTaskCount(ownsCalendars ? me.id : null);
+  const staffNav = me.isStaff ? [MY_TASKS_NAV, MY_WORK_NAV] : [];
   const main = onlyBook
-    ? [BOOK_DRIVER_NAV, ...(me.isStaff ? [MY_WORK_NAV] : [])]
+    ? [BOOK_DRIVER_NAV, ...staffNav]
     : onlyPropose
-    ? [PROPOSE_NAV, WEEKLY_FREE_NAV, ...(me.canBook ? [BOOK_DRIVER_NAV] : []), ...(me.isStaff ? [MY_WORK_NAV] : [])]
+    ? [PROPOSE_NAV, WEEKLY_FREE_NAV, ...(me.canBook ? [BOOK_DRIVER_NAV] : []), ...staffNav]
     : [
-        ...(me.isStaff ? [MY_WORK_NAV] : []),
+        ...staffNav,
         ...(me.canPropose ? [PROPOSE_NAV] : []),
         ...(me.canBook ? [BOOK_DRIVER_NAV] : []),
         MAIN_NAV[0],
+        ...(ownsCalendars ? [TASKS_NAV] : []),
         ...(me.reviewsProposals ? [PROPOSALS_NAV] : []),
         ...MAIN_NAV.slice(1),
       ]
@@ -53,6 +61,7 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           (n) =>
             !tutorOnly ||
             n === MY_WORK_NAV ||
+            n === MY_TASKS_NAV ||
             n === PROPOSE_NAV ||
             n === BOOK_DRIVER_NAV ||
             TUTOR_MAIN_HREFS.has(n.href),
@@ -90,6 +99,11 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           {item.href === PROPOSALS_NAV.href && pendingCount > 0 && (
             <span className="ml-auto rounded-full bg-destructive px-1.5 text-xs leading-5 text-white">
               {pendingCount}
+            </span>
+          )}
+          {item.href === TASKS_NAV.href && unseenTasks > 0 && (
+            <span className="ml-auto rounded-full bg-destructive px-1.5 text-xs leading-5 text-white">
+              {unseenTasks > 99 ? "99+" : unseenTasks}
             </span>
           )}
           {item.href === "/recent" && unseen > 0 && (
