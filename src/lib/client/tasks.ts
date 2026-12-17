@@ -27,6 +27,9 @@ export function useOwnerTasks(ownerId: string | null) {
   return useQuery({
     queryKey: [...TASKS_KEY, "owner", ownerId],
     enabled: !!ownerId,
+    // 對方回報、老闆結案都是在別台手機做的：切回畫面就重抓
+    refetchOnWindowFocus: true,
+    staleTime: 0,
     queryFn: async (): Promise<Task[]> => {
       const since = `${addDays(taipeiTodayStr(), -60)}T00:00:00Z`;
       const { data, error } = await createClient()
@@ -47,6 +50,9 @@ export function useMyTasks(userId: string | null) {
   return useQuery({
     queryKey: [...TASKS_KEY, "mine", userId],
     enabled: !!userId,
+    // 對方回報、老闆結案都是在別台手機做的：切回畫面就重抓
+    refetchOnWindowFocus: true,
+    staleTime: 0,
     queryFn: async (): Promise<Task[]> => {
       const { data, error } = await createClient()
         .from("tasks")
@@ -67,6 +73,9 @@ export function useTaskReports(taskIds: string[]) {
   return useQuery({
     queryKey: [...TASKS_KEY, "reports", taskIds],
     enabled: taskIds.length > 0,
+    // 對方回報、老闆結案都是在別台手機做的：切回畫面就重抓
+    refetchOnWindowFocus: true,
+    staleTime: 0,
     queryFn: async (): Promise<TaskReport[]> => {
       const { data, error } = await createClient()
         .from("task_reports")

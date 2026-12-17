@@ -98,8 +98,14 @@ export function OwnerTasks() {
   const byPerson = useMemo(() => {
     const m = new Map<string, { total: number; unscheduled: number; late: number; blocked: number; unseen: number }>();
     for (const t of tasks) {
-      if (!open(t)) continue;
+      const unseenDone = !open(t) && isUnseen(t, reports);
+      if (!open(t) && !unseenDone) continue;
       const s = m.get(t.contact_id) ?? { total: 0, unscheduled: 0, late: 0, blocked: 0, unseen: 0 };
+      if (unseenDone) {
+        s.unseen++;
+        m.set(t.contact_id, s);
+        continue;
+      }
       s.total++;
       if (t.kind !== "daily" && t.status === "todo") s.unscheduled++;
       if (t.status === "blocked") s.blocked++;
@@ -111,7 +117,8 @@ export function OwnerTasks() {
   }, [tasks, reports, today]);
 
   const shown = tasks
-    .filter((t) => (filter === "open" ? open(t) : filter === "done" ? !open(t) : true))
+    // 剛完成、老闆還沒看過的，也留在「未完成」讓她看到
+    .filter((t) => (filter === "open" ? open(t) || isUnseen(t, reports) : filter === "done" ? !open(t) : true))
     .filter((t) => !who || t.contact_id === who)
     // 有新回報的、逾期的排前面，其他照截止日
     .sort((a, b) => {
